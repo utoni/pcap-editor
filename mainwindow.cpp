@@ -24,6 +24,12 @@ MainWindow::MainWindow(QWidget *parent)
     mouse.y = -1;
     keyboard.backspace = false;
 
+    const auto& ends_with = [](QString const & value, QString const & ending)
+    {
+        if (ending.size() > value.size()) return false;
+        return std::equal(ending.rbegin(), ending.rend(), value.rbegin());
+    };
+
     myHexEdit.bytewindow = new ByteWindow(parent);
     if (!myHexEdit.bytewindow)
         throw std::runtime_error("UI - ByteWindow: not enough memory available");
@@ -198,7 +204,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
 
-    connect(ui->actionSave, &QAction::triggered, this, [&](bool){
+    connect(ui->actionSave, &QAction::triggered, this, [&, ends_with](bool){
         if (!ppp)
             return;
 
@@ -206,10 +212,9 @@ MainWindow::MainWindow(QWidget *parent)
         QFileDialog saveDialog;
         saveDialog.setDefaultSuffix("pcap");
         QString fileName = QFileDialog::getSaveFileName(this, tr("Save PCAP File"), "", tr("PCAP Files (*.pcap);;All Files (*.*)"), &selectedFilter);
-
-        auto const & suffix = saveDialog.defaultSuffix();
-        if (suffix.length() + 1 < fileName.length() || !std::equal(suffix.rbegin(), suffix.rend(), fileName.rbegin()))
-            fileName += "." + suffix;
+        auto const suffix = "." + saveDialog.defaultSuffix();
+        if (!ends_with(fileName, suffix))
+            fileName += suffix;
 
         if (fileName.length() > 0) {
             pcpp::PcapFileWriterDevice pcapWriter(fileName.toStdString(), ppp->getLinkLayer());
@@ -225,7 +230,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
 
-    connect(ui->actionSave_Selection, &QAction::triggered, this, [&](bool){
+    connect(ui->actionSave_Selection, &QAction::triggered, this, [&, ends_with](bool){
         if (!ppp)
             return;
 
@@ -233,10 +238,9 @@ MainWindow::MainWindow(QWidget *parent)
         QFileDialog saveDialog;
         saveDialog.setDefaultSuffix("pcap");
         QString fileName = saveDialog.getSaveFileName(this, tr("Save PCAP File"), "", tr("PCAP Files (*.pcap);;All Files (*.*)"), &selectedFilter);
-
-        auto const & suffix = saveDialog.defaultSuffix();
-        if (suffix.length() + 1 < fileName.length() || !std::equal(suffix.rbegin(), suffix.rend(), fileName.rbegin()))
-            fileName += "." + suffix;
+        auto const suffix = "." + saveDialog.defaultSuffix();
+        if (!ends_with(fileName, suffix))
+            fileName += suffix;
 
         if (fileName.length() > 0) {
             pcpp::PcapFileWriterDevice pcapWriter(fileName.toStdString(), ppp->getLinkLayer());
