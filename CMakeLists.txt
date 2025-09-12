@@ -26,6 +26,8 @@ qt_add_plugin(qhexedit2
               STATIC
               qhexedit2/src/chunks.cpp
               qhexedit2/src/chunks.h
+              qhexedit2/src/color_manager.cpp
+              qhexedit2/src/color_manager.h
               qhexedit2/src/commands.cpp
               qhexedit2/src/commands.h
               qhexedit2/src/qhexedit.cpp
@@ -74,6 +76,8 @@ set(PROJECT_SOURCES
 
         qhexedit2/src/chunks.cpp
         qhexedit2/src/chunks.h
+        qhexedit2/src/color_manager.cpp
+        qhexedit2/src/color_manager.h
         qhexedit2/src/commands.cpp
         qhexedit2/src/commands.h
         qhexedit2/src/qhexedit.cpp
