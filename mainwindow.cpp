@@ -204,7 +204,14 @@ MainWindow::MainWindow(QWidget *parent)
             return;
 
         QString selectedFilter;
+        QFileDialog saveDialog;
+        saveDialog.setDefaultSuffix("pcap");
         QString fileName = QFileDialog::getSaveFileName(this, tr("Save PCAP File"), "", tr("PCAP Files (*.pcap);;All Files (*.*)"), &selectedFilter);
+
+        auto const & suffix = saveDialog.defaultSuffix();
+        if (suffix.length() + 1 < fileName.length() || !std::equal(suffix.rbegin(), suffix.rend(), fileName.rbegin()))
+            fileName += "." + suffix;
+
         if (fileName.length() > 0) {
             pcpp::PcapFileWriterDevice pcapWriter(fileName.toStdString(), ppp->getLinkLayer());
             if (!pcapWriter.open())
@@ -227,17 +234,20 @@ MainWindow::MainWindow(QWidget *parent)
         QFileDialog saveDialog;
         saveDialog.setDefaultSuffix("pcap");
         QString fileName = saveDialog.getSaveFileName(this, tr("Save PCAP File"), "", tr("PCAP Files (*.pcap);;All Files (*.*)"), &selectedFilter);
+
+        auto const & suffix = saveDialog.defaultSuffix();
+        if (suffix.length() + 1 < fileName.length() || !std::equal(suffix.rbegin(), suffix.rend(), fileName.rbegin()))
+            fileName += "." + suffix;
+
         if (fileName.length() > 0) {
             pcpp::PcapFileWriterDevice pcapWriter(fileName.toStdString(), ppp->getLinkLayer());
             if (!pcapWriter.open())
                 throw std::runtime_error("Could not open file " + fileName.toStdString() + " for writing.");
             {
-                QList<QTableWidgetSelectionRange> selection(ui->tableWidget->selectedRanges());
-                std::sort(selection.begin(), selection.end(), [](const QTableWidgetSelectionRange & a, const QTableWidgetSelectionRange & b){
-                    return a.topRow() < b.topRow();
-                });
-                for (const auto & selected : selection) {
-                    pcapWriter.writePacket(ppp->getRawPacket(selected.topRow()));
+                QItemSelectionModel *selectionModel = ui->tableWidget->selectionModel();
+                QModelIndexList const & selectedRows = selectionModel->selectedRows();
+                for (auto & selectedRow : selectedRows) {
+                    pcapWriter.writePacket(ppp->getRawPacket(selectedRow.row()));
                 }
                 pcapWriter.flush();
                 pcapWriter.close();

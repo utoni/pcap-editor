@@ -2,7 +2,6 @@
 #define MAINWINDOW_H
 
 #include <atomic>
-#include <optional>
 #include <QMainWindow>
 #include <QMenu>
 
