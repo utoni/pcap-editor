@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.10)
 
 project(pcap-editor VERSION 0.1 LANGUAGES CXX)
 
@@ -22,24 +22,12 @@ find_library(PCAP_LIBRARY NAMES pcap wpcap)
 
 set_property(SOURCE qhexedit2_init.cpp PROPERTY SKIP_AUTOGEN ON)
 
-qt_add_plugin(qhexedit2
-              STATIC
-              qhexedit2/src/chunks.cpp
-              qhexedit2/src/chunks.h
-              qhexedit2/src/color_manager.cpp
-              qhexedit2/src/color_manager.h
-              qhexedit2/src/commands.cpp
-              qhexedit2/src/commands.h
-              qhexedit2/src/qhexedit.cpp
-              qhexedit2/src/qhexedit.h
-              qhexedit2/src/QHexEditPlugin.cpp
-              qhexedit2/src/QHexEditPlugin.h
-)
-
-ExternalProject_Add(PcapPlusPlus SOURCE_DIR ${CMAKE_SOURCE_DIR}/PcapPlusPlus
-                    CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=${CMAKE_BINARY_DIR}/ppp-install
-                               -DBUILD_SHARED_LIBS=OFF -DPCAPPP_BUILD_COVERAGE=OFF
-                               -DPCAPPP_BUILD_EXAMPLES=OFF -DPCAPPP_BUILD_TESTS=OFF)
+set(BUILD_SHARED_LIBS CACHE INTERNAL OFF FORCE)
+set(PCAPPP_BUILD_COVERAGE CACHE INTERNAL OFF FORCE)
+set(PCAPPP_BUILD_EXAMPLES CACHE INTERNAL OFF FORCE)
+set(PCAPPP_BUILD_TESTS CACHE INTERNAL OFF FORCE)
+set(PCAPPP_INSTALL CACHE INTERNAL ON FORCE)
+add_subdirectory(PcapPlusPlus)
 
 option(ENABLE_SANITIZER "Enable ASAN/LSAN/UBSAN." OFF)
 if(ENABLE_SANITIZER)
@@ -91,6 +79,20 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
     )
     qt_import_plugins(pcap-editor INCLUDE qhexedit2)
 else()
+    qt_add_plugin(qhexedit2
+                  STATIC
+                  qhexedit2/src/chunks.cpp
+                  qhexedit2/src/chunks.h
+                  qhexedit2/src/color_manager.cpp
+                  qhexedit2/src/color_manager.h
+                  qhexedit2/src/commands.cpp
+                  qhexedit2/src/commands.h
+                  qhexedit2/src/qhexedit.cpp
+                  qhexedit2/src/qhexedit.h
+                  qhexedit2/designer/QHexEditPlugin.cpp
+                  qhexedit2/designer/QHexEditPlugin.h
+    )
+
     if(ANDROID)
         add_library(pcap-editor SHARED
             ${PROJECT_SOURCES}
@@ -102,13 +104,12 @@ else()
     endif()
 endif()
 
-add_dependencies(pcap-editor PcapPlusPlus)
-
-target_include_directories(pcap-editor PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR}/ppp-install/include/pcapplusplus)
+target_include_directories(pcap-editor PRIVATE ${PcapPlusPlus_SOURCE_DIR}/Packet++/header
+                                               ${PcapPlusPlus_SOURCE_DIR}/Pcap++/header
+                                               ${PcapPlusPlus_SOURCE_DIR}/Common++/header
+                                               ${CMAKE_SOURCE_DIR})
 target_link_libraries(pcap-editor PRIVATE Qt${QT_VERSION_MAJOR}::Widgets
-                                          ${CMAKE_BINARY_DIR}/ppp-install/lib/libPcap++.a
-                                          ${CMAKE_BINARY_DIR}/ppp-install/lib/libPacket++.a
-                                          ${CMAKE_BINARY_DIR}/ppp-install/lib/libCommon++.a
+                                          Pcap++
                                           ${PCAP_LIBRARY})
 
 set_target_properties(pcap-editor PROPERTIES
