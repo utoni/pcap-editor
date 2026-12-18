@@ -336,21 +336,22 @@ MainWindow::MainWindow(QWidget *parent)
         auto *rawPacket = currentSelectedPacket();
         if (!rawPacket)
             return;
-        const auto cursorPos = myHexEdit.editor.cursorPosition() / 2;
-        if (cursorPos < 0 || cursorPos >= myHexEdit.editor.data().size())
-            return;
-        auto cursorData = myHexEdit.editor.dataAt(cursorPos, 1);
-        if (!keyboard.backspace && myHexEdit.editor.cursorPosition() % 2 != 0 && cursorPos == myHexEdit.editor.data().size() - 1) {
-            const uint8_t new_byte = 0x00;
-            rawPacket->reallocateData(rawPacket->getRawDataLen() + 1);
-            rawPacket->insertData(rawPacket->getRawDataLen(), &new_byte, sizeof(new_byte));
-            setEditorData(rawPacket);
-            myHexEdit.editor.setCursorPosition(cursorPos * 2 + 1);
+        const QByteArray editorData = myHexEdit.editor.data();
+        const int editorLen = editorData.size();
+        const int rawLen = static_cast<int>(rawPacket->getRawDataLen());
+        if (editorLen != rawLen) {
+            if (editorLen > rawLen)
+                rawPacket->reallocateData(static_cast<size_t>(editorLen));
+            rawPacket->removeData(0, rawPacket->getRawDataLen());
+            rawPacket->insertData(0, reinterpret_cast<const uint8_t *>(editorData.constData()), static_cast<size_t>(editorLen));
         }
-        if (cursorPos >= rawPacket->getRawDataLen())
-            return;
-        rawPacket->removeData(static_cast<int>(cursorPos), 1);
-        rawPacket->insertData(static_cast<int>(cursorPos), reinterpret_cast<const uint8_t *>(cursorData.data()), cursorData.size());
+
+        const int cursorPos = myHexEdit.editor.cursorPosition() / 2;
+        if (cursorPos >= 0 && cursorPos < editorLen) {
+            const QByteArray cursorData = editorData.mid(cursorPos, 1);
+            rawPacket->removeData(cursorPos, 1);
+            rawPacket->insertData(cursorPos, reinterpret_cast<const uint8_t *>(cursorData.constData()), 1);
+        }
         const auto row = currentSelectedRow();
         if (row >= 0 && ppp)
             ppp->fixupHeaders(static_cast<size_t>(row));
