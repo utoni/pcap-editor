@@ -22,6 +22,8 @@ PcapPlusPlus::PcapPlusPlus(std::string fileName) : rawPackets(), parsedPackets()
     }
 
     if (!reader->open()) {
+        delete reader;
+        reader = nullptr;
         std::string err("PCAP Open failed for: " + fileName);
         throw std::runtime_error(err);
     }
@@ -42,9 +44,16 @@ bool PcapPlusPlus::openPcap()
         return false;
 
     if (reader->isOpened())
-        throw std::runtime_error("PCAP File already open. Close it first.");
+        return false;
 
     return reader->open();
+}
+
+void PcapPlusPlus::clearPackets()
+{
+    rawPackets.clear();
+    parsedPackets.clear();
+    firstPacketTs = 0;
 }
 
 void PcapPlusPlus::closePcap()
@@ -277,11 +286,20 @@ bool PcapPlusPlus::setIp(size_t index, const std::string & ip, bool isSourceIp)
 
 bool PcapPlusPlus::setPort(size_t index, const std::string & port, bool isSourcePort)
 {
+    int portValue = 0;
+    try {
+        portValue = std::stoi(port);
+    } catch (const std::logic_error &) {
+        return false;
+    }
+    if (portValue < 0 || portValue > 0xFFFF)
+        return false;
+
     auto retval = false;
     auto parsedPacket = pcpp::Packet(&getRawPacket(index));
     auto * udpLayer = parsedPacket.getLayerOfType<pcpp::UdpLayer>();
     auto * tcpLayer = parsedPacket.getLayerOfType<pcpp::TcpLayer>();
-    const unsigned short portNum = pcpp::hostToNet16(std::stoi(port));
+    const unsigned short portNum = pcpp::hostToNet16(static_cast<unsigned short>(portValue));
 
     if (udpLayer) {
         if (isSourcePort)
@@ -336,15 +354,7 @@ bool PcapPlusPlus::getPcapStatistics(pcpp::IFileDevice::PcapStats & stats)
 
 const pcpp::Layer *PcapPlusPlus::getFirstLayer(const pcpp::Packet & packet)
 {
-    const auto *curLayer = packet.getFirstLayer();
-
-    if (curLayer == nullptr)
-    {
-        throw std::runtime_error("No Ethernet Layer found.");
-        return nullptr;
-    }
-
-    return curLayer;
+    return packet.getFirstLayer();
 }
 
 QString PcapPlusPlus::getProtocolTypeAsString(pcpp::ProtocolType protocolType)

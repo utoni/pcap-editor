@@ -21,6 +21,8 @@ public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
     pcpp::RawPacket* currentSelectedPacket();
+    pcpp::RawPacket* rawPacketAt(int row);
+    void setEditorData(const pcpp::RawPacket *rawPacket);
     ssize_t currentSelectedRow();
     bool addTableRow();
     bool updateTableRow(size_t index);
@@ -29,6 +31,7 @@ private:
     void closeEvent(QCloseEvent *bar);
     bool eventFilter(QObject *obj, QEvent *event);
     void updateStatusBarMessage(const QString & message);
+    void clearTableAndEditor();
 
     struct {
         QMenu menu;
@@ -59,6 +62,7 @@ private:
     PcapPlusPlus *ppp = nullptr;
     std::atomic<bool> isAboutToClose = false;
     std::atomic<bool> isProcessing = false;
+    bool isEditorUpdating = false;
 
 signals:
     void processPcap();

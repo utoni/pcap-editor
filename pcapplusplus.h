@@ -12,6 +12,7 @@ public:
     ~PcapPlusPlus();
     bool openPcap();
     void closePcap();
+    void clearPackets();
     bool setFilter(QString filter);
     bool processPacket(pcpp::Packet & packet);
     pcpp::RawPacket& getRawPacket(size_t index);
