@@ -2,24 +2,22 @@
 
 PacketsTableWidget::PacketsTableWidget(QWidget *parent) : QTableWidget(parent)
 {
-    connect(this, &PacketsTableWidget::addRow, this, [&](PcapPlusPlus *ppp) {
-        if (!addTableRow(ppp))
-            throw std::runtime_error("Could not add row to table for packet");
+    connect(this, &PacketsTableWidget::addRow, this, [this](PcapPlusPlus *ppp) {
+        addTableRow(ppp);
     });
 
-    connect(this, &PacketsTableWidget::updateRow, this, [&](size_t index, PcapPlusPlus *ppp) {
-        if (!updateTableRow(index, ppp))
-            throw std::runtime_error("Could not add row to table for packet");
+    connect(this, &PacketsTableWidget::updateRow, this, [this](size_t index, PcapPlusPlus *ppp) {
+        updateTableRow(index, ppp);
     });
 }
 
 void PacketsTableWidget::randomizeLayerItem(PcapPlusPlus *ppp)
 {
-    if (!ppp)
-        throw std::runtime_error("Can not randomize, no packets available");
+    const auto y = currentRow();
+    const auto col = currentColumn() + 1;
 
-    const auto & y = currentRow();
-    const auto & col = currentColumn() + 1;
+    if (!ppp || y < 0 || static_cast<size_t>(y) >= static_cast<size_t>(rowCount()))
+        return;
 
     if (isEthernetSrcColumn(col) || isEthernetDstColumn(col)) {
         ppp->randomizeEth(y, isEthernetSrcColumn(col));
@@ -27,19 +25,21 @@ void PacketsTableWidget::randomizeLayerItem(PcapPlusPlus *ppp)
         ppp->randomizeIp(y, isIpSrcColumn(col));
     } else if (isPortSrcColumn(col) || isPortDstColumn(col)) {
         ppp->randomizePort(y, isPortSrcColumn(col));
-    } else throw std::runtime_error("BUG: No supported column selected");
+    } else {
+        return;
+    }
 
     emit updateRow(y, ppp);
 }
 
 void PacketsTableWidget::setLayerItem(QTableWidgetItem *item, PcapPlusPlus *ppp, bool isProcessing)
 {
-    if (!item || !ppp)
+    if (!item || !ppp || isProcessing)
         return;
 
-    const auto & y = currentRow();
-    const auto & col = currentColumn() + 1;
-    const auto & text = item->text().toStdString();
+    const auto y = item->row();
+    const auto col = item->column() + 1;
+    const auto text = item->text().toStdString();
 
     if (isEthernetSrcColumn(col) || isEthernetDstColumn(col)) {
         ppp->setEth(y, text, isEthernetSrcColumn(col));
@@ -47,12 +47,13 @@ void PacketsTableWidget::setLayerItem(QTableWidgetItem *item, PcapPlusPlus *ppp,
         ppp->setIp(y, text, isIpSrcColumn(col));
     } else if (isPortSrcColumn(col) || isPortDstColumn(col)) {
         ppp->setPort(y, text, isPortSrcColumn(col));
+    } else {
+        return;
     }
 
-    if (isProcessing)
-        return;
     emit updateRow(y, ppp);
 }
+
 
 bool PacketsTableWidget::addTableRow(PcapPlusPlus *ppp)
 {
@@ -115,7 +116,7 @@ bool PacketsTableWidget::addTableRow(PcapPlusPlus *ppp)
 
 bool PacketsTableWidget::updateTableRow(size_t index, PcapPlusPlus *ppp)
 {
-    if (!ppp)
+    if (!ppp || index >= static_cast<size_t>(rowCount()))
         return false;
 
     auto parsedPacket = pcpp::Packet(&ppp->getRawPacket(index));

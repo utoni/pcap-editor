@@ -1,5 +1,6 @@
 #include <qfiledialog.h>
 #include <QMouseEvent>
+#include <vector>
 
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
@@ -65,19 +66,21 @@ MainWindow::MainWindow(QWidget *parent)
     myHexEdit.contextMenu.addAction(&myHexEdit.deleteSelection);
 
     connect(&tableContextMenu.randomize, &QAction::triggered, this, [this](bool checked __attribute__((unused))){
-        ui->tableWidget->randomizeLayerItem(ppp);
+        if (!ppp)
+            return;
 
-        const auto &rawPacket = ppp->getRawPacket(ui->tableWidget->currentRow());
-        myHexEdit.editor.setData(QByteArray::fromRawData(reinterpret_cast<const char *>(rawPacket.getRawData()), rawPacket.getRawDataLen()));
+        ui->tableWidget->randomizeLayerItem(ppp);
+        setEditorData(rawPacketAt(ui->tableWidget->currentRow()));
     });
 
     connect(ui->tableWidget, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
+        if (!item || !ppp)
+            return;
+
         ui->tableWidget->setLayerItem(item, ppp, isProcessing);
 
-        if (!isProcessing) {
-            const auto &rawPacket = ppp->getRawPacket(item->row());
-            myHexEdit.editor.setData(QByteArray::fromRawData(reinterpret_cast<const char *>(rawPacket.getRawData()), rawPacket.getRawDataLen()));
-        }
+        if (!isProcessing)
+            setEditorData(rawPacketAt(item->row()));
     });
 
     connect(ui->tableWidget, &QTableWidget::customContextMenuRequested, this, [this, enableTableButtons](const QPoint& pos){
@@ -96,49 +99,49 @@ MainWindow::MainWindow(QWidget *parent)
         tableContextMenu.menu.popup(globalPos);
     });
 
-    connect(myHexEdit.bytewindow, &QDialog::finished, this, [&](int result) {
+    connect(myHexEdit.bytewindow, &QDialog::finished, this, [this](int result) {
         if (result == 0)
             return;
 
         const auto option = myHexEdit.bytewindow->getOption();
-        const auto offset = myHexEdit.bytewindow->getOffset();
-        const auto size = myHexEdit.bytewindow->getSize();
-        const auto rawPacket = currentSelectedPacket();
-        if (!rawPacket)
+        const int offset = myHexEdit.bytewindow->getOffset();
+        const int size = myHexEdit.bytewindow->getSize();
+        auto *rawPacket = currentSelectedPacket();
+        if (!rawPacket || offset < 0 || size <= 0)
             return;
 
+        const int len = static_cast<int>(rawPacket->getRawDataLen());
         switch (option) {
         case ByteWindowOption::BWO_UNKNOWN:
-            throw std::runtime_error("Unknown byte window option");
+            return;
         case ByteWindowOption::BWO_INSERT: {
-            uint8_t *new_bytes = new uint8_t[size];
-            if (!new_bytes)
-                break;
-            memset(new_bytes, 0, size);
-            rawPacket->reallocateData(rawPacket->getRawDataLen() + size);
-            rawPacket->insertData(offset, new_bytes, size);
-            myHexEdit.editor.setData(QByteArray::fromRawData(reinterpret_cast<const char *>(rawPacket->getRawData()), rawPacket->getRawDataLen()));
-            delete[] new_bytes;
+            if (offset > len)
+                return;
+            const std::vector<uint8_t> newBytes(static_cast<size_t>(size), 0);
+            if (!rawPacket->reallocateData(static_cast<size_t>(len + size)))
+                return;
+            rawPacket->insertData(offset, newBytes.data(), newBytes.size());
             break;
         }
         case ByteWindowOption::BWO_DELETE:
-            rawPacket->removeData(offset, size);
-            myHexEdit.editor.setData(QByteArray::fromRawData(reinterpret_cast<const char *>(rawPacket->getRawData()), rawPacket->getRawDataLen()));
+            if (offset + size > len || !rawPacket->removeData(offset, size))
+                return;
             break;
         }
 
+        setEditorData(rawPacket);
         myHexEdit.editor.setCursorPosition(offset * 2);
     });
 
-    connect(&myHexEdit.editor, &QAbstractScrollArea::customContextMenuRequested, this, [&](const QPoint& pos){
+    connect(&myHexEdit.editor, &QAbstractScrollArea::customContextMenuRequested, this, [this](const QPoint& pos){
         myHexEdit.deleteSelection.setEnabled(myHexEdit.editor.selectedData().size() != 0);
 
         auto globalPos = myHexEdit.editor.mapToGlobal(pos);
         auto selectedItem = myHexEdit.contextMenu.exec(globalPos);
         const auto cursorPos = myHexEdit.editor.cursorPosition() / 2;
-        const auto& selectionBegin = myHexEdit.editor.getSelectionBegin();
-        const auto& selectedLength = myHexEdit.editor.getSelectionEnd() - selectionBegin;
-        const auto& showByteWindow = [this, selectedLength](const ByteWindowOption& opt, int offset) {
+        const auto selectionBegin = myHexEdit.editor.getSelectionBegin();
+        const auto selectedLength = myHexEdit.editor.getSelectionEnd() - selectionBegin;
+        const auto showByteWindow = [this, selectedLength](const ByteWindowOption& opt, int offset) {
             myHexEdit.bytewindow->set(opt, offset, selectedLength > 0 ? selectedLength : 1);
             myHexEdit.bytewindow->show();
         };
@@ -150,61 +153,81 @@ MainWindow::MainWindow(QWidget *parent)
         } else if (selectedItem == &myHexEdit.deleteBytes) {
             showByteWindow(ByteWindowOption::BWO_DELETE, cursorPos);
         } else if (selectedItem == &myHexEdit.deleteSelection) {
-            const auto rawPacket = currentSelectedPacket();
-            if (!rawPacket)
+            auto *rawPacket = currentSelectedPacket();
+            if (!rawPacket || selectedLength <= 0 || selectionBegin < 0)
+                return;
+            if (selectionBegin + selectedLength > static_cast<qint64>(rawPacket->getRawDataLen()))
                 return;
             if (selectedLength == rawPacket->getRawDataLen())
                 return;
 
-            rawPacket->removeData(myHexEdit.editor.getSelectionBegin(), selectedLength);
-            myHexEdit.editor.setData(QByteArray::fromRawData(reinterpret_cast<const char *>(rawPacket->getRawData()), rawPacket->getRawDataLen()));
+            rawPacket->removeData(static_cast<int>(selectionBegin), static_cast<size_t>(selectedLength));
+            setEditorData(rawPacket);
             myHexEdit.editor.setCursorPosition(selectionBegin * 2);
-        } else if (selectedItem) {
-            throw std::runtime_error("Unknown context menu " + selectedItem->text().toStdString());
         }
     });
 
     connect(ui->actionOpen, &QAction::triggered, this, [this, enableTableButtons, enableMenuButtons, enableHexEditButtons](bool){
+        if (isProcessing) {
+            updateStatusBarMessage(tr("Loading in progress, please wait."));
+            return;
+        }
+
         QString fileName = QFileDialog::getOpenFileName(this, tr("Open PCAP File"), "", tr("PCAP Files (*.pcap);;All Files (*.*)"));
-        if (fileName.length() > 0) {
-            ui->lineEdit->clear();
-            ui->tableWidget->clearSelection();
-            ui->tableWidget->clearContents();
-            ui->tableWidget->setRowCount(0);
-            myHexEdit.editor.setData(QByteArray::fromRawData(nullptr, 0));
-            enableTableButtons(this, true);
-            enableMenuButtons(this, true);
-            enableHexEditButtons(this, false);
-            ui->actionSave_Selection->setEnabled(false);
+        if (fileName.isEmpty())
+            return;
 
-            if (ppp) {
-                delete ppp;
-                ppp = nullptr;
-            }
+        ui->lineEdit->clear();
+        clearTableAndEditor();
+        enableTableButtons(this, false);
+        enableMenuButtons(this, false);
+        enableHexEditButtons(this, false);
+        ui->actionSave_Selection->setEnabled(false);
+
+        delete ppp;
+        ppp = nullptr;
+        try {
             ppp = new PcapPlusPlus(fileName.toStdString());
-            if (ppp) emit processPcap();
+        } catch (const std::exception &e) {
+            updateStatusBarMessage(tr("Could not open %1: %2").arg(fileName, QString::fromStdString(e.what())));
+            return;
         }
+
+        enableTableButtons(this, true);
+        enableMenuButtons(this, true);
+        enableHexEditButtons(this, false);
+        ui->actionSave_Selection->setEnabled(false);
+        emit processPcap();
     });
 
-    connect(ui->lineEdit, &QLineEdit::returnPressed, this, [&](){
-        if (ppp) {
-            if (!ppp->setFilter(ui->lineEdit->text()))
-                ui->lineEdit->setStyleSheet("QLineEdit { background: rgb(255, 0, 0); }");
-            else {
-                ui->lineEdit->setStyleSheet("QLineEdit { background: rgb(255, 255, 255); }");
-                ppp->closePcap();
-                if (!ppp->openPcap())
-                    throw std::runtime_error("Reopen PCAP File to apply a BPF failed.");
-                if (!ppp->setFilter(ui->lineEdit->text()))
-                    throw std::runtime_error("Could not re-apply a previously set filter.");
-                ui->tableWidget->clearContents();
-                ui->tableWidget->setRowCount(0);
-                emit processPcap();
-            }
+    connect(ui->lineEdit, &QLineEdit::returnPressed, this, [this](){
+        if (!ppp)
+            return;
+
+        if (isProcessing) {
+            updateStatusBarMessage(tr("Loading in progress, please wait."));
+            return;
         }
+
+        const QString filter = ui->lineEdit->text();
+        if (!ppp->setFilter(filter)) {
+            ui->lineEdit->setStyleSheet("QLineEdit { background: rgb(255, 0, 0); }");
+            return;
+        }
+
+        ui->lineEdit->setStyleSheet("QLineEdit { background: rgb(255, 255, 255); }");
+        clearTableAndEditor();
+        ppp->closePcap();
+        ppp->clearPackets();
+        if (!ppp->openPcap() || !ppp->setFilter(filter)) {
+            updateStatusBarMessage(tr("Reopen PCAP File to apply a BPF failed."));
+            return;
+        }
+
+        emit processPcap();
     });
 
-    connect(ui->actionSave, &QAction::triggered, this, [&, ends_with](bool){
+    connect(ui->actionSave, &QAction::triggered, this, [this, ends_with](bool){
         if (!ppp)
             return;
 
@@ -212,25 +235,26 @@ MainWindow::MainWindow(QWidget *parent)
         QFileDialog saveDialog;
         saveDialog.setDefaultSuffix("pcap");
         QString fileName = QFileDialog::getSaveFileName(this, tr("Save PCAP File"), "", tr("PCAP Files (*.pcap);;All Files (*.*)"), &selectedFilter);
+        if (fileName.isEmpty())
+            return;
+
         auto const suffix = "." + saveDialog.defaultSuffix();
         if (!ends_with(fileName, suffix))
             fileName += suffix;
 
-        if (fileName.length() > 0) {
-            pcpp::PcapFileWriterDevice pcapWriter(fileName.toStdString(), ppp->getLinkLayer());
-            if (!pcapWriter.open())
-                throw std::runtime_error("Could not open file " + fileName.toStdString() + " for writing.");
-            {
-                for (auto rawPacket = ppp->rawPacketsBegin(); rawPacket < ppp->rawPacketsEnd(); rawPacket++) {
-                    pcapWriter.writePacket(*rawPacket);
-                }
-                pcapWriter.flush();
-                pcapWriter.close();
-            }
+        pcpp::PcapFileWriterDevice pcapWriter(fileName.toStdString(), ppp->getLinkLayer());
+        if (!pcapWriter.open()) {
+            updateStatusBarMessage(tr("Could not open file %1 for writing.").arg(fileName));
+            return;
         }
+        for (auto rawPacket = ppp->rawPacketsBegin(); rawPacket != ppp->rawPacketsEnd(); rawPacket++) {
+            pcapWriter.writePacket(*rawPacket);
+        }
+        pcapWriter.flush();
+        pcapWriter.close();
     });
 
-    connect(ui->actionSave_Selection, &QAction::triggered, this, [&, ends_with](bool){
+    connect(ui->actionSave_Selection, &QAction::triggered, this, [this, ends_with](bool){
         if (!ppp)
             return;
 
@@ -238,30 +262,33 @@ MainWindow::MainWindow(QWidget *parent)
         QFileDialog saveDialog;
         saveDialog.setDefaultSuffix("pcap");
         QString fileName = saveDialog.getSaveFileName(this, tr("Save PCAP File"), "", tr("PCAP Files (*.pcap);;All Files (*.*)"), &selectedFilter);
+        if (fileName.isEmpty())
+            return;
+
         auto const suffix = "." + saveDialog.defaultSuffix();
         if (!ends_with(fileName, suffix))
             fileName += suffix;
 
-        if (fileName.length() > 0) {
-            pcpp::PcapFileWriterDevice pcapWriter(fileName.toStdString(), ppp->getLinkLayer());
-            if (!pcapWriter.open())
-                throw std::runtime_error("Could not open file " + fileName.toStdString() + " for writing.");
-            {
-                QItemSelectionModel *selectionModel = ui->tableWidget->selectionModel();
-                QModelIndexList const & selectedRows = selectionModel->selectedRows();
-                for (auto & selectedRow : selectedRows) {
-                    pcapWriter.writePacket(ppp->getRawPacket(selectedRow.row()));
-                }
-                pcapWriter.flush();
-                pcapWriter.close();
-            }
+        pcpp::PcapFileWriterDevice pcapWriter(fileName.toStdString(), ppp->getLinkLayer());
+        if (!pcapWriter.open()) {
+            updateStatusBarMessage(tr("Could not open file %1 for writing.").arg(fileName));
+            return;
         }
+        QItemSelectionModel *selectionModel = ui->tableWidget->selectionModel();
+        QModelIndexList const & selectedRows = selectionModel->selectedRows();
+        for (auto & selectedRow : selectedRows) {
+            if (auto *rawPacket = rawPacketAt(selectedRow.row()))
+                pcapWriter.writePacket(*rawPacket);
+        }
+        pcapWriter.flush();
+        pcapWriter.close();
     });
 
-    connect(this, &MainWindow::processPcap, this, [&](){
-        pcpp::Packet packet;
-        if (!ppp) throw std::runtime_error("PcapPlusPlus was not initialized.");
+    connect(this, &MainWindow::processPcap, this, [this](){
+        if (!ppp || isProcessing)
+            return;
 
+        pcpp::Packet packet;
         isProcessing = true;
         const QDateTime startTime = QDateTime::currentDateTime();
         while (ppp->processPacket(packet)) {
@@ -285,15 +312,14 @@ MainWindow::MainWindow(QWidget *parent)
             updateStatusBarMessage("No PCAP statistics available.");
     });
 
-    connect(this, &MainWindow::onPacketAvailable, this, [&]() {
-        emit ui->tableWidget->addRow(ppp);
+    connect(this, &MainWindow::onPacketAvailable, this, [this]() {
+        if (ppp)
+            emit ui->tableWidget->addRow(ppp);
     });
 
-    connect(ui->tableWidget, &QTableWidget::currentCellChanged, this, [&](int currentRow, int currentColumn, int previousRow, int previousColumn) {
-        if (!isProcessing && currentRow >= 0) {
-            const auto &rawPacket = ppp->getRawPacket(currentRow);
-            myHexEdit.editor.setData(QByteArray::fromRawData(reinterpret_cast<const char *>(rawPacket.getRawData()), rawPacket.getRawDataLen()));
-        }
+    connect(ui->tableWidget, &QTableWidget::currentCellChanged, this, [this](int currentRow, int, int, int) {
+        if (!isProcessing && currentRow >= 0)
+            setEditorData(rawPacketAt(currentRow));
     });
 
     connect(ui->tableWidget, &QTableWidget::itemSelectionChanged, this, [this, enableHexEditButtons]() {
@@ -303,28 +329,41 @@ MainWindow::MainWindow(QWidget *parent)
             myHexEdit.editor.setData(QByteArray());
     });
 
-    connect(&myHexEdit.editor, &QHexEdit::dataChanged, this, [&] {
-        const auto rawPacket = currentSelectedPacket();
+    connect(&myHexEdit.editor, &QHexEdit::dataChanged, this, [this] {
+        if (isEditorUpdating)
+            return;
+
+        auto *rawPacket = currentSelectedPacket();
         if (!rawPacket)
             return;
-        const auto& cursorPos = myHexEdit.editor.cursorPosition() / 2;
-        auto cursorData = myHexEdit.editor.dataAt(cursorPos, 1);
-        if (!keyboard.backspace && myHexEdit.editor.cursorPosition() % 2 != 0 && myHexEdit.editor.cursorPosition() / 2 == myHexEdit.editor.data().size() - 1) {
-            const uint8_t new_byte = 0x00;
-            rawPacket->reallocateData(rawPacket->getRawDataLen() + 1);
-            rawPacket->insertData(rawPacket->getRawDataLen(), &new_byte, sizeof(new_byte));
-            myHexEdit.editor.setData(QByteArray::fromRawData(reinterpret_cast<const char *>(rawPacket->getRawData()), rawPacket->getRawDataLen()));
-            myHexEdit.editor.setCursorPosition(cursorPos * 2 + 1);
+        const QByteArray editorData = myHexEdit.editor.data();
+        const int editorLen = editorData.size();
+        const int rawLen = static_cast<int>(rawPacket->getRawDataLen());
+        if (editorLen != rawLen) {
+            if (editorLen > rawLen)
+                rawPacket->reallocateData(static_cast<size_t>(editorLen));
+            rawPacket->removeData(0, rawPacket->getRawDataLen());
+            rawPacket->insertData(0, reinterpret_cast<const uint8_t *>(editorData.constData()), static_cast<size_t>(editorLen));
         }
-        rawPacket->removeData(cursorPos, 1);
-        rawPacket->insertData(cursorPos, reinterpret_cast<const uint8_t *>(cursorData.data()), cursorData.size());
-        const auto& row = currentSelectedRow();
-        ppp->fixupHeaders(row);
+
+        const int cursorPos = myHexEdit.editor.cursorPosition() / 2;
+        if (cursorPos >= 0 && cursorPos < editorLen) {
+            const QByteArray cursorData = editorData.mid(cursorPos, 1);
+            rawPacket->removeData(cursorPos, 1);
+            rawPacket->insertData(cursorPos, reinterpret_cast<const uint8_t *>(cursorData.constData()), 1);
+        }
+        const auto row = currentSelectedRow();
+        if (row >= 0 && ppp)
+            ppp->fixupHeaders(static_cast<size_t>(row));
     });
 }
 
 MainWindow::~MainWindow()
 {
+    qApp->removeEventFilter(this);
+    ui->tableWidget->blockSignals(true);
+    myHexEdit.editor.blockSignals(true);
+
     delete ui;
     ui = nullptr;
 
@@ -338,10 +377,36 @@ MainWindow::~MainWindow()
 pcpp::RawPacket* MainWindow::currentSelectedPacket()
 {
     const auto &selected = ui->tableWidget->selectedItems();
-    if (!ppp || selected.empty())
+    if (selected.empty())
         return nullptr;
 
-    return &ppp->getRawPacket(selected.last()->row());
+    return rawPacketAt(selected.last()->row());
+}
+
+pcpp::RawPacket* MainWindow::rawPacketAt(int row)
+{
+    if (!ppp || row < 0 || row >= ppp->rawPacketsEnd() - ppp->rawPacketsBegin())
+        return nullptr;
+
+    return &ppp->getRawPacket(static_cast<size_t>(row));
+}
+
+void MainWindow::setEditorData(const pcpp::RawPacket *rawPacket)
+{
+    isEditorUpdating = true;
+    if (rawPacket)
+        myHexEdit.editor.setData(QByteArray(reinterpret_cast<const char *>(rawPacket->getRawData()), rawPacket->getRawDataLen()));
+    else
+        myHexEdit.editor.setData(QByteArray());
+    isEditorUpdating = false;
+}
+
+void MainWindow::clearTableAndEditor()
+{
+    ui->tableWidget->clearSelection();
+    ui->tableWidget->clearContents();
+    ui->tableWidget->setRowCount(0);
+    setEditorData(nullptr);
 }
 
 ssize_t MainWindow::currentSelectedRow()
