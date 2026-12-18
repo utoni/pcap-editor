@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.10)
 
-project(pcap-editor VERSION 0.1 LANGUAGES CXX)
+project(pcap-editor VERSION 0.1 LANGUAGES C CXX)
 
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTOMOC ON)
@@ -20,6 +20,21 @@ include(CPack)
 find_package(QT NAMES Qt6 REQUIRED COMPONENTS Core Widgets)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Widgets)
 find_library(PCAP_LIBRARY NAMES pcap wpcap)
+find_package(Threads REQUIRED)
+
+# nDPId (embedded with NO_MAIN) and the libnDPI it ships as a submodule.
+set(NDPID_DIR ${CMAKE_SOURCE_DIR}/nDPId)
+set(NDPI_PREFIX ${CMAKE_BINARY_DIR}/libnDPI)
+ExternalProject_Add(libnDPI
+    DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory ${NDPID_DIR}/libnDPI ${CMAKE_BINARY_DIR}/libnDPI-src
+    SOURCE_DIR ${CMAKE_BINARY_DIR}/libnDPI-src
+    BUILD_IN_SOURCE 1
+    CONFIGURE_COMMAND ./autogen.sh && ./configure --prefix=/ --disable-shared --enable-static
+                      --with-only-libndpi --disable-plugin-support "CFLAGS=-fPIC -O2 -Wno-unused-function"
+    BUILD_COMMAND make -j4
+    INSTALL_COMMAND make install DESTDIR=${NDPI_PREFIX}
+    BUILD_BYPRODUCTS ${NDPI_PREFIX}/lib/libndpi.a
+)
 
 set_property(SOURCE qhexedit2_init.cpp PROPERTY SKIP_AUTOGEN ON)
 
@@ -62,6 +77,14 @@ set(PROJECT_SOURCES
 
         packetstablewidget.cpp
         packetstablewidget.h
+
+        ndpidrunner.cpp
+        ndpidrunner.h
+        ndpid_embed.c
+        ndpid_embed.h
+
+        jsonviewer.cpp
+        jsonviewer.h
 
         qhexedit2/src/chunks.cpp
         qhexedit2/src/chunks.h
@@ -109,7 +132,17 @@ target_include_directories(pcap-editor PRIVATE ${PcapPlusPlus_SOURCE_DIR}/Packet
                                                ${PcapPlusPlus_SOURCE_DIR}/Pcap++/header
                                                ${PcapPlusPlus_SOURCE_DIR}/Common++/header
                                                ${CMAKE_SOURCE_DIR})
-target_link_libraries(pcap-editor PRIVATE Qt${QT_VERSION_MAJOR}::Widgets
+set_source_files_properties(ndpid_embed.c PROPERTIES
+    OBJECT_DEPENDS "${NDPID_DIR}/nDPId.c;${NDPID_DIR}/utils.c;${NDPID_DIR}/nio.c"
+    COMPILE_OPTIONS "-pthread;-Wno-unused-function;-Wno-unused-parameter"
+    COMPILE_DEFINITIONS "_GNU_SOURCE=1;JSMN_STATIC=1;JSMN_STRICT=1;JSMN_PARENT_LINKS=1;LIBNDPI_STATIC=1;PKG_VERSION=\"embedded\";GIT_VERSION=\"embedded\"")
+set_source_files_properties(ndpid_embed.c PROPERTIES INCLUDE_DIRECTORIES
+    "${NDPID_DIR};${NDPID_DIR}/dependencies;${NDPID_DIR}/dependencies/jsmn;${NDPID_DIR}/dependencies/uthash/src;${NDPI_PREFIX}/include/ndpi")
+add_dependencies(pcap-editor libnDPI)
+
+target_link_libraries(pcap-editor PRIVATE ${NDPI_PREFIX}/lib/libndpi.a
+                                          Threads::Threads
+                                          m Qt${QT_VERSION_MAJOR}::Widgets
                                           Pcap++
                                           ${PCAP_LIBRARY})
 

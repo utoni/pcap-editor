@@ -169,7 +169,14 @@ border-color: beige;</string>
     <addaction name="actionSave"/>
     <addaction name="actionSave_Selection"/>
    </widget>
+   <widget class="QMenu" name="menuAnalyze">
+    <property name="title">
+     <string>Analyze</string>
+    </property>
+    <addaction name="actionNDPId"/>
+   </widget>
    <addaction name="menuFile"/>
+   <addaction name="menuAnalyze"/>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
   <action name="actionOpen">
@@ -180,6 +187,11 @@ border-color: beige;</string>
   <action name="actionSave">
    <property name="text">
     <string>Save</string>
+   </property>
+  </action>
+  <action name="actionNDPId">
+   <property name="text">
+    <string>Analyze with nDPId</string>
    </property>
   </action>
   <action name="actionSave_Selection">
