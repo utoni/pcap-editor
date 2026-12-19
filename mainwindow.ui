@@ -63,7 +63,7 @@ border-color: beige;</string>
          <bool>true</bool>
         </property>
         <property name="columnCount">
-         <number>12</number>
+         <number>13</number>
         </property>
         <attribute name="horizontalHeaderCascadingSectionResizes">
          <bool>false</bool>
@@ -83,6 +83,11 @@ border-color: beige;</string>
         <attribute name="verticalHeaderVisible">
          <bool>false</bool>
         </attribute>
+        <column>
+         <property name="text">
+          <string>Packet ID</string>
+         </property>
+        </column>
         <column>
          <property name="text">
           <string>Timestamp</string>
