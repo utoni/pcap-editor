@@ -404,6 +404,7 @@ private:
     // Name convention: absolute byte positions in chunks start with _b
     qint64 _bSelectionBegin;                    // first position of Selection
     qint64 _bSelectionEnd;                      // end of Selection
+    qint64 _bSelectionAnchor = 0;               // byte where a mouse selection started
     qint64 _bPosFirst;                          // position of first byte shown
     qint64 _bPosLast;                           // position of last byte shown
     qint64 _bPosCurrent;                        // current position
