@@ -32,6 +32,7 @@ private:
     bool eventFilter(QObject *obj, QEvent *event);
     void updateStatusBarMessage(const QString & message);
     void clearTableAndEditor();
+    void runNDPId();
 
     struct {
         QMenu menu;

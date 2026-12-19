@@ -1,8 +1,12 @@
 #include <qfiledialog.h>
+#include <QDir>
 #include <QMouseEvent>
+#include <QTemporaryFile>
 #include <vector>
 
+#include "jsonviewer.h"
 #include "mainwindow.h"
+#include "ndpidrunner.h"
 #include "ui_mainwindow.h"
 
 MainWindow::MainWindow(QWidget *parent)
@@ -41,6 +45,7 @@ MainWindow::MainWindow(QWidget *parent)
     const auto& enableMenuButtons = [](MainWindow *mainwindow, bool enable) {
         mainwindow->ui->actionSave->setEnabled(enable);
         mainwindow->ui->actionSave_Selection->setEnabled(enable);
+        mainwindow->ui->actionNDPId->setEnabled(enable);
     };
     const auto& enableHexEditButtons = [](MainWindow *mainwindow, bool enable) {
         mainwindow->myHexEdit.prependBytes.setEnabled(enable);
@@ -227,6 +232,10 @@ MainWindow::MainWindow(QWidget *parent)
         emit processPcap();
     });
 
+    connect(ui->actionNDPId, &QAction::triggered, this, [this](bool){
+        runNDPId();
+    });
+
     connect(ui->actionSave, &QAction::triggered, this, [this, ends_with](bool){
         if (!ppp)
             return;
@@ -407,6 +416,46 @@ void MainWindow::clearTableAndEditor()
     ui->tableWidget->clearContents();
     ui->tableWidget->setRowCount(0);
     setEditorData(nullptr);
+}
+
+void MainWindow::runNDPId()
+{
+    if (!ppp || isProcessing)
+        return;
+
+    // Analyze a snapshot of the current (possibly edited) packets; the analysis runs in the background.
+    std::vector<pcpp::RawPacket> packets(ppp->rawPacketsBegin(), ppp->rawPacketsEnd());
+
+    auto *runner = new NDPIdRunner(this);
+    connect(runner, &NDPIdRunner::finished, this, [this, runner](const QByteArray &out, const QString &err) {
+        ui->actionNDPId->setEnabled(ppp != nullptr);
+        runner->deleteLater();
+
+        if (!err.isEmpty()) {
+            updateStatusBarMessage(err);
+            return;
+        }
+
+        updateStatusBarMessage(tr("nDPId finished."));
+        auto *viewer = new JsonViewer(this);
+        viewer->setAttribute(Qt::WA_DeleteOnClose);
+        viewer->setJsonLines(out);
+        connect(viewer, &JsonViewer::packetSelected, this, [this](int row) {
+            if (row < 0 || row >= ui->tableWidget->rowCount())
+                return;
+            ui->tableWidget->selectRow(row);
+            ui->tableWidget->scrollToItem(ui->tableWidget->item(row, 0));
+        });
+        viewer->show();
+    });
+
+    ui->actionNDPId->setEnabled(false);
+    updateStatusBarMessage(tr("Running nDPId .."));
+    if (!runner->start(std::move(packets), ppp->getLinkLayer())) {
+        updateStatusBarMessage(runner->errorString());
+        ui->actionNDPId->setEnabled(true);
+        delete runner;
+    }
 }
 
 ssize_t MainWindow::currentSelectedRow()
