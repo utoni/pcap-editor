@@ -2,7 +2,11 @@
 #define MAINWINDOW_H
 
 #include <atomic>
+#include <memory>
+#include <thread>
+#include <vector>
 #include <QAbstractItemView>
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QMenu>
 
@@ -37,6 +41,9 @@ private:
     void clearTableAndEditor();
     void setAnalysisLocked(bool locked);
     void updateMenuState();
+    void startLoading();
+    void consumeBatch(std::shared_ptr<RawPacketList> batch, qint64 streamPosition);
+    void finishLoading();
     void runNDPId();
 
     struct {
@@ -70,6 +77,10 @@ private:
     std::atomic<bool> isProcessing = false;
     bool isEditorUpdating = false;
     bool isAnalyzing = false;
+    std::thread loadThread;
+    std::atomic<bool> loadStop = false;
+    std::atomic<int> pendingBatches = 0;
+    QElapsedTimer loadStatusTimer;
     NDPIdRunner *ndpidRunner = nullptr;
     QAbstractItemView::EditTriggers savedEditTriggers;
 

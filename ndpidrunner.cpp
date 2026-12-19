@@ -28,7 +28,7 @@ NDPIdRunner::~NDPIdRunner()
         analyzer.join();
 }
 
-bool NDPIdRunner::start(const std::vector<pcpp::RawPacket> &packetsRef, pcpp::LinkLayerType linkType)
+bool NDPIdRunner::start(const RawPacketList &packetsRef, pcpp::LinkLayerType linkType)
 {
     int fds[2];
     if (pipe(fds) != 0) {
@@ -49,7 +49,7 @@ bool NDPIdRunner::start(const std::vector<pcpp::RawPacket> &packetsRef, pcpp::Li
     return true;
 }
 
-void NDPIdRunner::analyze(const std::vector<pcpp::RawPacket> &packetsRef, pcpp::LinkLayerType linkType, int writeFd)
+void NDPIdRunner::analyze(const RawPacketList &packetsRef, pcpp::LinkLayerType linkType, int writeFd)
 {
     QTemporaryFile tmp(QDir::temp().filePath("pcap-editor-XXXXXX.pcap"));
     if (!tmp.open()) {
