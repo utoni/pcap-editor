@@ -47,12 +47,15 @@ if(NDPID_VERSION STREQUAL "")
 endif()
 message(STATUS "Embedded nDPId version: ${NDPID_VERSION}")
 # Clone instead of copying: libnDPI derives its API version from the git history.
+# The download command only changes with the submodule commit, so later builds skip
+# download, configure, build and install unless the commit changed.
 execute_process(COMMAND git -C ${NDPID_DIR}/libnDPI rev-parse HEAD
                 OUTPUT_VARIABLE NDPI_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE)
+set(NDPI_SRC ${CMAKE_BINARY_DIR}/libnDPI-src)
 ExternalProject_Add(libnDPI
-    GIT_REPOSITORY ${NDPID_DIR}/libnDPI
-    GIT_TAG ${NDPI_COMMIT}
-    SOURCE_DIR ${CMAKE_BINARY_DIR}/libnDPI-src
+    DOWNLOAD_COMMAND sh -c "test -d '${NDPI_SRC}/.git' || git clone -q --no-checkout '${NDPID_DIR}/libnDPI' '${NDPI_SRC}' && git -C '${NDPI_SRC}' checkout -q --detach ${NDPI_COMMIT}"
+    UPDATE_COMMAND ""
+    SOURCE_DIR ${NDPI_SRC}
     BUILD_IN_SOURCE 1
     CONFIGURE_COMMAND ./autogen.sh && ./configure --prefix=/ --disable-shared --enable-static
                       --with-only-libndpi --disable-plugin-support "CFLAGS=-fPIC -O2 -Wno-unused-function"
