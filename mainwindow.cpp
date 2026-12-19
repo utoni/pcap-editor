@@ -423,34 +423,13 @@ void MainWindow::runNDPId()
     if (!ppp || isProcessing)
         return;
 
-    // Analyze the current (possibly edited) packets, not the original file.
-    auto *tmp = new QTemporaryFile(QDir::temp().filePath("pcap-editor-XXXXXX.pcap"), this);
-    if (!tmp->open()) {
-        updateStatusBarMessage(tr("Could not create temporary PCAP file."));
-        delete tmp;
-        return;
-    }
-    const QString tmpName = tmp->fileName();
-    tmp->close();
-
-    {
-        pcpp::PcapFileWriterDevice pcapWriter(tmpName.toStdString(), ppp->getLinkLayer());
-        if (!pcapWriter.open()) {
-            updateStatusBarMessage(tr("Could not write temporary PCAP file."));
-            delete tmp;
-            return;
-        }
-        for (auto rawPacket = ppp->rawPacketsBegin(); rawPacket != ppp->rawPacketsEnd(); rawPacket++)
-            pcapWriter.writePacket(*rawPacket);
-        pcapWriter.flush();
-        pcapWriter.close();
-    }
+    // Analyze a snapshot of the current (possibly edited) packets; the analysis runs in the background.
+    std::vector<pcpp::RawPacket> packets(ppp->rawPacketsBegin(), ppp->rawPacketsEnd());
 
     auto *runner = new NDPIdRunner(this);
-    connect(runner, &NDPIdRunner::finished, this, [this, runner, tmp](const QByteArray &out, const QString &err) {
+    connect(runner, &NDPIdRunner::finished, this, [this, runner](const QByteArray &out, const QString &err) {
         ui->actionNDPId->setEnabled(ppp != nullptr);
         runner->deleteLater();
-        tmp->deleteLater();
 
         if (!err.isEmpty()) {
             updateStatusBarMessage(err);
@@ -472,11 +451,10 @@ void MainWindow::runNDPId()
 
     ui->actionNDPId->setEnabled(false);
     updateStatusBarMessage(tr("Running nDPId .."));
-    if (!runner->start(tmpName)) {
+    if (!runner->start(std::move(packets), ppp->getLinkLayer())) {
         updateStatusBarMessage(runner->errorString());
         ui->actionNDPId->setEnabled(true);
         delete runner;
-        delete tmp;
     }
 }
 

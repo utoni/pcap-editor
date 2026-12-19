@@ -23,6 +23,7 @@ signals:
 
 private:
     static void addValue(QTreeWidgetItem *parent, const QString &key, const QJsonValue &value);
+    void populateChildren(QTreeWidgetItem *item);
 
     QTreeWidget *tree = nullptr;
 };

@@ -3,13 +3,17 @@
 
 #include <QByteArray>
 #include <QObject>
-#include <QSocketNotifier>
 #include <QString>
 
-#include <thread>
+#include <PcapFileDevice.h>
+#include <RawPacket.h>
 
-// Runs the embedded nDPId on a PCAP file in a worker thread. nDPId writes its
-// length-prefixed JSON messages into a pipe which is drained from the Qt event loop.
+#include <thread>
+#include <vector>
+
+// Runs the embedded nDPId on a copy of the given packets without blocking the GUI thread.
+// Two worker threads are used: one writes a temporary PCAP and runs nDPId, the other
+// collects the length-prefixed JSON messages from the pipe nDPId writes into.
 class NDPIdRunner : public QObject
 {
     Q_OBJECT
@@ -18,8 +22,8 @@ public:
     explicit NDPIdRunner(QObject *parent = nullptr);
     ~NDPIdRunner();
 
-    // Returns false (and sets errorString) if the pipe or worker thread could not be created.
-    bool start(const QString &pcapFile);
+    // Takes ownership of the packets. Returns false if the pipe or a thread could not be created.
+    bool start(std::vector<pcpp::RawPacket> packets, pcpp::LinkLayerType linkType);
     QString errorString() const { return error; }
 
 signals:
@@ -27,18 +31,14 @@ signals:
     void finished(const QByteArray &jsonLines, const QString &error);
 
 private:
-    void onReadable();
-    void parseFrames();
-    void finish();
+    void analyze(std::vector<pcpp::RawPacket> packets, pcpp::LinkLayerType linkType, int writeFd);
+    void collect(int readFd);
 
-    QSocketNotifier *notifier = nullptr;
-    std::thread worker;
-    int readFd = -1;
-    int workerResult = 1;
+    std::thread analyzer;
+    std::thread collector;
     QString error;
-    QByteArray buffer;
-    QByteArray output;
-    bool done = false;
+    QString analysisError;
+    int analysisRc = 1;
 };
 
 #endif // NDPIDRUNNER_H
