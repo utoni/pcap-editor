@@ -10,7 +10,12 @@
 #include <tuple>
 #include <UdpLayer.h>
 
+#include <QFileInfo>
+
 #include "pcapplusplus.h"
+
+static constexpr qint64 PCAP_FILE_HEADER_SIZE = 24;
+static constexpr qint64 PCAP_RECORD_HEADER_SIZE = 16;
 
 PcapPlusPlus::PcapPlusPlus(std::string fileName) : rawPackets(), parsedPackets()
 {
@@ -27,6 +32,9 @@ PcapPlusPlus::PcapPlusPlus(std::string fileName) : rawPackets(), parsedPackets()
         std::string err("PCAP Open failed for: " + fileName);
         throw std::runtime_error(err);
     }
+
+    fileSize = QFileInfo(QString::fromStdString(fileName)).size();
+    bytesLoaded = PCAP_FILE_HEADER_SIZE;
 }
 
 PcapPlusPlus::~PcapPlusPlus()
@@ -54,6 +62,7 @@ void PcapPlusPlus::clearPackets()
     rawPackets.clear();
     parsedPackets.clear();
     firstPacketTs = 0;
+    bytesLoaded = PCAP_FILE_HEADER_SIZE;
 }
 
 void PcapPlusPlus::closePcap()
@@ -83,6 +92,8 @@ bool PcapPlusPlus::processPacket(pcpp::Packet & packet)
             firstPacketTs = pktTs.tv_sec;
             firstPacketTs += pktTs.tv_nsec / 10e9f;
         }
+        // Every record has a 16 byte header followed by the captured data.
+        bytesLoaded += PCAP_RECORD_HEADER_SIZE + rawPacket.getRawDataLen();
         rawPackets.emplace_back(std::move(rawPacket));
 
         pcpp::Packet parsedPacket(&rawPackets.back(), false);

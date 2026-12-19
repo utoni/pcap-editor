@@ -31,6 +31,10 @@ public:
     void fixupHeaders(size_t index);
     bool getPcapStatistics(pcpp::IFileDevice::PcapStats & stats);
     double getFirstPacketTimestamp() { return firstPacketTs; }
+    const std::vector<pcpp::RawPacket> & getRawPackets() const { return rawPackets; }
+    // Approximate progress: bytes of the PCAP file consumed by the loaded packets, and the file size.
+    qint64 getBytesLoaded() const { return bytesLoaded; }
+    qint64 getFileSize() const { return fileSize; }
 
     static const pcpp::Layer *getFirstLayer(const pcpp::Packet & packet);
     static QString getProtocolTypeAsString(pcpp::ProtocolType protocolType);
@@ -40,6 +44,8 @@ public:
 
 private:
     double firstPacketTs = 0;
+    qint64 bytesLoaded = 0;
+    qint64 fileSize = 0;
     pcpp::IFileReaderDevice *reader = nullptr;
     std::vector<pcpp::RawPacket> rawPackets;
     std::vector<pcpp::Packet> parsedPackets;

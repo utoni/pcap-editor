@@ -10,7 +10,11 @@
 #define NO_MAIN 1
 #include "utils.c"
 #include "nio.c"
+/* nDPId.c fills version/ndpi_version only without NO_MAIN; its main() is renamed so it is not exported. */
+#undef NO_MAIN
+#define main nDPId_upstream_main
 #include "nDPId.c"
+#undef main
 
 #include "ndpid_embed.h"
 

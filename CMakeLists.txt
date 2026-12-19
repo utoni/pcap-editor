@@ -40,8 +40,18 @@ if(NOT EXISTS "${NDPID_DIR}/libnDPI/autogen.sh")
         message(FATAL_ERROR "Could not initialize the libnDPI submodule in ${NDPID_DIR}/libnDPI.")
     endif()
 endif()
+execute_process(COMMAND git -C ${NDPID_DIR} describe --tags --always
+                OUTPUT_VARIABLE NDPID_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NDPID_VERSION STREQUAL "")
+    set(NDPID_VERSION "unknown")
+endif()
+message(STATUS "Embedded nDPId version: ${NDPID_VERSION}")
+# Clone instead of copying: libnDPI derives its API version from the git history.
+execute_process(COMMAND git -C ${NDPID_DIR}/libnDPI rev-parse HEAD
+                OUTPUT_VARIABLE NDPI_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE)
 ExternalProject_Add(libnDPI
-    DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory ${NDPID_DIR}/libnDPI ${CMAKE_BINARY_DIR}/libnDPI-src
+    GIT_REPOSITORY ${NDPID_DIR}/libnDPI
+    GIT_TAG ${NDPI_COMMIT}
     SOURCE_DIR ${CMAKE_BINARY_DIR}/libnDPI-src
     BUILD_IN_SOURCE 1
     CONFIGURE_COMMAND ./autogen.sh && ./configure --prefix=/ --disable-shared --enable-static
@@ -150,7 +160,7 @@ target_include_directories(pcap-editor PRIVATE ${PcapPlusPlus_SOURCE_DIR}/Packet
 set_source_files_properties(ndpid_embed.c PROPERTIES
     OBJECT_DEPENDS "${NDPID_DIR}/nDPId.c;${NDPID_DIR}/utils.c;${NDPID_DIR}/nio.c"
     COMPILE_OPTIONS "-pthread;-Wno-unused-function;-Wno-unused-parameter"
-    COMPILE_DEFINITIONS "_GNU_SOURCE=1;JSMN_STATIC=1;JSMN_STRICT=1;JSMN_PARENT_LINKS=1;LIBNDPI_STATIC=1;PKG_VERSION=\"embedded\";GIT_VERSION=\"embedded\"")
+    COMPILE_DEFINITIONS "_GNU_SOURCE=1;JSMN_STATIC=1;JSMN_STRICT=1;JSMN_PARENT_LINKS=1;LIBNDPI_STATIC=1;PKG_VERSION=\"${NDPID_VERSION}\";GIT_VERSION=\"${NDPID_VERSION}\"")
 set_source_files_properties(ndpid_embed.c PROPERTIES INCLUDE_DIRECTORIES
     "${NDPID_DIR};${NDPID_DIR}/dependencies;${NDPID_DIR}/dependencies/jsmn;${NDPID_DIR}/dependencies/uthash/src;${NDPI_PREFIX}/include/ndpi")
 add_dependencies(pcap-editor libnDPI)
