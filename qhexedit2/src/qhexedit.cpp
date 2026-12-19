@@ -852,7 +852,12 @@ void QHexEdit::mouseMoveEvent(QMouseEvent * event)
     if (actPos >= 0)
     {
         setCursorPosition(actPos);
-        setSelection(actPos);
+        // The selection covers every byte from the anchor to the byte under the mouse, inclusive.
+        const qint64 current = actPos / 2;
+        const qint64 first = std::min(_bSelectionAnchor, current);
+        const qint64 last = std::min(std::max(_bSelectionAnchor, current) + 1, _chunks->size());
+        resetSelection(2 * first);
+        setSelection(2 * last);
     }
 }
 
@@ -864,7 +869,10 @@ void QHexEdit::mousePressEvent(QMouseEvent * event)
     if (cPos >= 0)
     {
         if (event->button() != Qt::RightButton)
+        {
             resetSelection(cPos);
+            _bSelectionAnchor = cPos / 2;
+        }
         setCursorPosition(cPos);
     }
 }
