@@ -1,3 +1,5 @@
+#include <pcap/pcap.h>
+
 #include <chrono>
 #include <EthLayer.h>
 #include <exception>
@@ -26,6 +28,12 @@ PcapPlusPlus::PcapPlusPlus(std::string fileName) : rawPackets(), parsedPackets()
         throw std::runtime_error(err);
     }
 
+    if (dynamic_cast<pcpp::PcapFileReaderDevice *>(reader)) {
+        delete reader;
+        progressReader = new PcapProgressReader(fileName);
+        reader = progressReader;
+    }
+
     if (!reader->open()) {
         delete reader;
         reader = nullptr;
@@ -43,7 +51,25 @@ PcapPlusPlus::~PcapPlusPlus()
         reader->close();
         delete reader;
         reader = nullptr;
+        progressReader = nullptr;
     }
+}
+
+long long PcapProgressReader::streamPosition() const
+{
+    pcap_t *handle = m_PcapDescriptor.get();
+    FILE *stream = handle ? pcap_file(handle) : nullptr;
+    return stream ? static_cast<long long>(ftell(stream)) : -1;
+}
+
+qint64 PcapPlusPlus::getBytesLoaded() const
+{
+    if (progressReader) {
+        const long long position = progressReader->streamPosition();
+        if (position >= 0)
+            return position;
+    }
+    return bytesLoaded;
 }
 
 bool PcapPlusPlus::openPcap()
@@ -73,8 +99,11 @@ void PcapPlusPlus::closePcap()
 
 bool PcapPlusPlus::setFilter(QString filter)
 {
-    if (reader)
-        return reader->setFilter(filter.toStdString());
+    if (reader) {
+        const bool ok = reader->setFilter(filter.toStdString());
+        filtered = ok && !filter.isEmpty();
+        return ok;
+    }
 
     return false;
 }

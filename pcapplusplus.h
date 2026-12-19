@@ -5,6 +5,16 @@
 #include <PcapFileDevice.h>
 #include <qstring.h>
 
+// Classic PCAP reader that exposes the stream position. libpcap reads the file itself, so this also
+// reflects packets skipped by a BPF filter, which the packet count alone does not.
+class PcapProgressReader : public pcpp::PcapFileReaderDevice
+{
+public:
+    using pcpp::PcapFileReaderDevice::PcapFileReaderDevice;
+    // Bytes read from the file so far, or -1 if the file is not open.
+    long long streamPosition() const;
+};
+
 class PcapPlusPlus
 {
 public:
@@ -33,7 +43,9 @@ public:
     double getFirstPacketTimestamp() { return firstPacketTs; }
     const std::vector<pcpp::RawPacket> & getRawPackets() const { return rawPackets; }
     // Approximate progress: bytes of the PCAP file consumed by the loaded packets, and the file size.
-    qint64 getBytesLoaded() const { return bytesLoaded; }
+    // Bytes of the file read so far (exact for classic PCAP, estimated otherwise).
+    qint64 getBytesLoaded() const;
+    bool isFiltered() const { return filtered; }
     qint64 getFileSize() const { return fileSize; }
 
     static const pcpp::Layer *getFirstLayer(const pcpp::Packet & packet);
@@ -45,6 +57,8 @@ public:
 private:
     double firstPacketTs = 0;
     qint64 bytesLoaded = 0;
+    bool filtered = false;
+    PcapProgressReader *progressReader = nullptr;
     qint64 fileSize = 0;
     pcpp::IFileReaderDevice *reader = nullptr;
     std::vector<pcpp::RawPacket> rawPackets;
