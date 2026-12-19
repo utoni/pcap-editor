@@ -134,14 +134,12 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(ui->tableWidget, &QTableWidget::customContextMenuRequested, this, [this, enableTableButtons](const QPoint& pos){
-        if (isProcessing || isAnalyzing)
-            return;
-
         const auto & globalPos = ui->tableWidget->viewport()->mapToGlobal(pos);
         const auto & col = ui->tableWidget->currentColumn() + 1;
         const auto & table = ui->tableWidget;
 
-        if (ppp
+        const bool busy = isProcessing || isAnalyzing;
+        if (!busy && ppp
             && (table->isEthernetSrcColumn(col) || table->isEthernetDstColumn(col)
                 || table->isIpSrcColumn(col) || table->isIpDstColumn(col)
                 || table->isPortSrcColumn(col) || table->isPortDstColumn(col)))
@@ -187,10 +185,12 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(&myHexEdit.editor, &QAbstractScrollArea::customContextMenuRequested, this, [this](const QPoint& pos){
-        if (isProcessing || isAnalyzing)
-            return;
-
-        myHexEdit.deleteSelection.setEnabled(myHexEdit.editor.selectedData().size() != 0);
+        const bool busy = isProcessing || isAnalyzing;
+        const bool hasSelection = !ui->tableWidget->selectedItems().isEmpty();
+        myHexEdit.prependBytes.setEnabled(!busy && hasSelection);
+        myHexEdit.appendBytes.setEnabled(!busy && hasSelection);
+        myHexEdit.deleteBytes.setEnabled(!busy && hasSelection);
+        myHexEdit.deleteSelection.setEnabled(!busy && myHexEdit.editor.selectedData().size() != 0);
 
         auto globalPos = myHexEdit.editor.mapToGlobal(pos);
         auto selectedItem = myHexEdit.contextMenu.exec(globalPos);
