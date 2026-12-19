@@ -1,8 +1,10 @@
 #include "ndpidrunner.h"
 
+#include <QDir>
+#include <QTemporaryFile>
+
 #include <cerrno>
-#include <csignal>
-#include <fcntl.h>
+#include <cstring>
 #include <unistd.h>
 
 extern "C" {
@@ -19,87 +21,105 @@ NDPIdRunner::NDPIdRunner(QObject *parent)
 
 NDPIdRunner::~NDPIdRunner()
 {
-    // The worker blocks on a full pipe until we read; closing it makes its writes fail so it can end.
-    delete notifier;
-    notifier = nullptr;
-    if (readFd >= 0)
-        close(readFd);
-    if (worker.joinable())
-        worker.join();
+    // The collector emits `finished` only after the analyzer has ended, so joining it is enough.
+    if (collector.joinable())
+        collector.join();
+    if (analyzer.joinable())
+        analyzer.join();
 }
 
-bool NDPIdRunner::start(const QString &pcapFile)
+bool NDPIdRunner::start(std::vector<pcpp::RawPacket> packets, pcpp::LinkLayerType linkType)
 {
     int fds[2];
     if (pipe(fds) != 0) {
         error = tr("Could not create pipe: %1").arg(QString::fromLocal8Bit(strerror(errno)));
         return false;
     }
-    readFd = fds[0];
-    fcntl(readFd, F_SETFD, FD_CLOEXEC);
-    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
-    // A closed reader must not kill the whole application via SIGPIPE.
-    signal(SIGPIPE, SIG_IGN);
 
-    notifier = new QSocketNotifier(readFd, QSocketNotifier::Read, this);
-    connect(notifier, &QSocketNotifier::activated, this, [this]() { onReadable(); });
-
-    const QByteArray file = pcapFile.toLocal8Bit();
-    const int writeFd = fds[1];
     try {
-        worker = std::thread([this, file, writeFd]() {
-            workerResult = ndpid_embed_run(file.constData(), writeFd);
+        analyzer = std::thread([this, pkts = std::move(packets), linkType, wfd = fds[1]]() mutable {
+            analyze(std::move(pkts), linkType, wfd);
         });
+        collector = std::thread([this, rfd = fds[0]]() { collect(rfd); });
     } catch (const std::exception &e) {
         error = tr("Could not start nDPId thread: %1").arg(e.what());
+        close(fds[0]);
         close(fds[1]);
         return false;
     }
     return true;
 }
 
-void NDPIdRunner::onReadable()
+void NDPIdRunner::analyze(std::vector<pcpp::RawPacket> packets, pcpp::LinkLayerType linkType, int writeFd)
 {
-    char buf[65536];
-    const ssize_t n = read(readFd, buf, sizeof(buf));
-    if (n > 0) {
-        buffer.append(buf, static_cast<int>(n));
-        parseFrames();
-    } else if (n == 0 || (errno != EINTR && errno != EAGAIN)) {
-        // EOF: nDPId finished and closed its end.
-        finish();
+    QTemporaryFile tmp(QDir::temp().filePath("pcap-editor-XXXXXX.pcap"));
+    if (!tmp.open()) {
+        analysisError = tr("Could not create temporary PCAP file.");
+        close(writeFd);
+        return;
     }
-}
+    const QString tmpName = tmp.fileName();
+    tmp.close();
 
-void NDPIdRunner::parseFrames()
-{
-    while (buffer.size() >= LENGTH_DIGITS) {
-        bool ok = false;
-        const int len = buffer.left(LENGTH_DIGITS).toInt(&ok);
-        if (!ok || len <= 0) {
-            // Out of sync, drop what we have.
-            buffer.clear();
+    {
+        pcpp::PcapFileWriterDevice pcapWriter(tmpName.toStdString(), linkType);
+        if (!pcapWriter.open()) {
+            analysisError = tr("Could not write temporary PCAP file.");
+            close(writeFd);
             return;
         }
-        if (buffer.size() < LENGTH_DIGITS + len)
-            return;
-
-        output.append(buffer.mid(LENGTH_DIGITS, len).trimmed());
-        output.append('\n');
-        buffer.remove(0, LENGTH_DIGITS + len);
+        for (auto &packet : packets)
+            pcapWriter.writePacket(packet);
+        pcapWriter.flush();
+        pcapWriter.close();
     }
+
+    // ndpid_embed_run() closes writeFd, which ends the collector's read loop.
+    analysisRc = ndpid_embed_run(tmpName.toLocal8Bit().constData(), writeFd);
+    if (analysisRc != 0)
+        analysisError = tr("nDPId failed to process the packets.");
 }
 
-void NDPIdRunner::finish()
+void NDPIdRunner::collect(int readFd)
 {
-    if (done)
-        return;
-    done = true;
-    notifier->setEnabled(false);
-    if (worker.joinable())
-        worker.join();
-    close(readFd);
-    readFd = -1;
+    QByteArray buffer;
+    QByteArray output;
+    char chunk[65536];
 
-    emit finished(output, workerResult == 0 ? QString() : tr("nDPId failed to process the packets."));
+    for (;;) {
+        const ssize_t n = read(readFd, chunk, sizeof(chunk));
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+
+        buffer.append(chunk, static_cast<int>(n));
+
+        // Parse from an offset and compact once, so large outputs stay linear.
+        int pos = 0;
+        while (buffer.size() - pos >= LENGTH_DIGITS) {
+            bool ok = false;
+            const int len = buffer.mid(pos, LENGTH_DIGITS).toInt(&ok);
+            if (!ok || len <= 0) {
+                // Out of sync, drop what we have.
+                buffer.clear();
+                pos = 0;
+                break;
+            }
+            if (buffer.size() - pos < LENGTH_DIGITS + len)
+                break;
+
+            output.append(buffer.mid(pos + LENGTH_DIGITS, len).trimmed());
+            output.append('\n');
+            pos += LENGTH_DIGITS + len;
+        }
+        if (pos > 0)
+            buffer.remove(0, pos);
+    }
+    close(readFd);
+
+    if (analyzer.joinable())
+        analyzer.join();
+
+    emit finished(output, analysisRc == 0 ? QString() : analysisError);
 }

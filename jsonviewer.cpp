@@ -22,6 +22,7 @@ JsonViewer::JsonViewer(QWidget *parent)
         if (current && current->data(0, Qt::UserRole).isValid())
             emit packetSelected(current->data(0, Qt::UserRole).toInt());
     });
+    connect(tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) { populateChildren(item); });
 
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(tree);
@@ -50,8 +51,23 @@ void JsonViewer::addValue(QTreeWidgetItem *parent, const QString &key, const QJs
     }
 }
 
+void JsonViewer::populateChildren(QTreeWidgetItem *item)
+{
+    const QVariant json = item->data(0, Qt::UserRole + 1);
+    if (!json.isValid())
+        return;
+    // Build the subtree only once, when the event is expanded.
+    item->setData(0, Qt::UserRole + 1, QVariant());
+    delete item->takeChild(0);
+
+    const QJsonObject obj = QJsonDocument::fromJson(json.toByteArray()).object();
+    for (auto it = obj.begin(); it != obj.end(); ++it)
+        addValue(item, it.key(), it.value());
+}
+
 void JsonViewer::setJsonLines(const QByteArray &output)
 {
+    tree->setUpdatesEnabled(false);
     tree->clear();
 
     int lineNo = 0;
@@ -63,7 +79,8 @@ void JsonViewer::setJsonLines(const QByteArray &output)
         lineNo++;
 
         QJsonParseError err;
-        const QJsonDocument doc = QJsonDocument::fromJson(rawLine.mid(begin), &err);
+        const QByteArray json = rawLine.mid(begin);
+        const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
         if (doc.isNull()) {
             auto *item = new QTreeWidgetItem(tree, {tr("#%1 (invalid JSON)").arg(lineNo), err.errorString()});
             item->setToolTip(0, QString::fromUtf8(rawLine));
@@ -88,9 +105,10 @@ void JsonViewer::setJsonLines(const QByteArray &output)
         auto *top = new QTreeWidgetItem(tree, {title});
         if (packetId.isDouble() && packetId.toInt() > 0)
             top->setData(0, Qt::UserRole, packetId.toInt() - 1);
-        for (auto it = obj.begin(); it != obj.end(); ++it)
-            addValue(top, it.key(), it.value());
+        top->setData(0, Qt::UserRole + 1, json);
+        new QTreeWidgetItem(top);
     }
 
+    tree->setUpdatesEnabled(true);
     tree->resizeColumnToContents(0);
 }
