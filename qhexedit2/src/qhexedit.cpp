@@ -994,12 +994,15 @@ void QHexEdit::paintEvent(QPaintEvent *event)
         painter.setPen(curArea.fontColor());
         if (_editAreaIsAscii)
         {
-            // every 2 hex there is 1 ascii
-            int ch = (uchar)_dataShown.at(hexPos / 2);
-            if (ch < ' ' || ch > '~')
-                ch = _defaultChar;
+            // every 2 hex there is 1 ascii; the cursor may sit behind the last byte (e.g. after setData)
+            if (hexPos / 2 < _dataShown.size())
+            {
+                int ch = (uchar)_dataShown.at(hexPos / 2);
+                if (ch < ' ' || ch > '~')
+                    ch = _defaultChar;
 
-            painter.drawText(_pxCursorX - pxOfsX, _pxCursorY, QChar(ch));
+                painter.drawText(_pxCursorX - pxOfsX, _pxCursorY, QChar(ch));
+            }
         }
         else
         {
