@@ -116,7 +116,7 @@ MainWindow::MainWindow(QWidget *parent)
     myHexEdit.contextMenu.addAction(&myHexEdit.deleteSelection);
 
     connect(&tableContextMenu.randomize, &QAction::triggered, this, [this](bool checked __attribute__((unused))){
-        if (!ppp || isAnalyzing)
+        if (!ppp || isProcessing || isAnalyzing)
             return;
 
         ui->tableWidget->randomizeLayerItem(ppp);
@@ -124,7 +124,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(ui->tableWidget, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
-        if (!item || !ppp || isAnalyzing)
+        if (!item || !ppp || isProcessing || isAnalyzing)
             return;
 
         ui->tableWidget->setLayerItem(item, ppp, isProcessing);
@@ -134,7 +134,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(ui->tableWidget, &QTableWidget::customContextMenuRequested, this, [this, enableTableButtons](const QPoint& pos){
-        if (isAnalyzing)
+        if (isProcessing || isAnalyzing)
             return;
 
         const auto & globalPos = ui->tableWidget->viewport()->mapToGlobal(pos);
@@ -153,7 +153,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(myHexEdit.bytewindow, &QDialog::finished, this, [this](int result) {
-        if (result == 0 || isAnalyzing)
+        if (result == 0 || isProcessing || isAnalyzing)
             return;
 
         const auto option = myHexEdit.bytewindow->getOption();
@@ -187,7 +187,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(&myHexEdit.editor, &QAbstractScrollArea::customContextMenuRequested, this, [this](const QPoint& pos){
-        if (isAnalyzing)
+        if (isProcessing || isAnalyzing)
             return;
 
         myHexEdit.deleteSelection.setEnabled(myHexEdit.editor.selectedData().size() != 0);
@@ -387,7 +387,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(ui->tableWidget, &QTableWidget::currentCellChanged, this, [this](int currentRow, int, int, int) {
-        if (!isProcessing && currentRow >= 0)
+        if (currentRow >= 0)
             setEditorData(rawPacketAt(currentRow));
     });
 
@@ -399,7 +399,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(&myHexEdit.editor, &QHexEdit::dataChanged, this, [this] {
-        if (isEditorUpdating || isAnalyzing)
+        if (isEditorUpdating || isProcessing || isAnalyzing)
             return;
 
         auto *rawPacket = currentSelectedPacket();
@@ -489,13 +489,13 @@ void MainWindow::updateMenuState()
     ui->actionSave_Selection->setEnabled(ppp != nullptr && !isProcessing && !ui->tableWidget->selectedItems().isEmpty());
     ui->actionNDPId->setEnabled(ppp != nullptr && !busy);
     ui->lineEdit->setEnabled(!busy);
+    myHexEdit.editor.setReadOnly(busy);
 }
 
 void MainWindow::setAnalysisLocked(bool locked)
 {
     isAnalyzing = locked;
     updateMenuState();
-    myHexEdit.editor.setReadOnly(locked);
     if (locked) {
         savedEditTriggers = ui->tableWidget->editTriggers();
         ui->tableWidget->setEditTriggers(QAbstractItemView::NoEditTriggers);
