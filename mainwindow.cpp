@@ -19,6 +19,12 @@ QString loadingProgressMessage(const PcapPlusPlus *ppp)
     const double loaded = ppp->getBytesLoaded() / MiB;
     const double total = ppp->getFileSize() / MiB;
     const double percent = ppp->getFileSize() > 0 ? 100.0 * ppp->getBytesLoaded() / ppp->getFileSize() : 0.0;
+    if (ppp->isFiltered())
+        return MainWindow::tr("Filtering PCAP: %1 matching packets, %2 of %3 MiB read (%4%)")
+            .arg(static_cast<qulonglong>(ppp->getRawPackets().size()))
+            .arg(loaded, 0, 'f', 1)
+            .arg(total, 0, 'f', 1)
+            .arg(percent, 0, 'f', 0);
     return MainWindow::tr("Loading PCAP: %1 packets, %2 of %3 MiB (%4%), %5 MiB remaining")
         .arg(static_cast<qulonglong>(ppp->getRawPackets().size()))
         .arg(loaded, 0, 'f', 1)
@@ -482,13 +488,13 @@ void MainWindow::updateMenuState()
     ui->actionSave->setEnabled(ppp != nullptr && !isProcessing);
     ui->actionSave_Selection->setEnabled(ppp != nullptr && !isProcessing && !ui->tableWidget->selectedItems().isEmpty());
     ui->actionNDPId->setEnabled(ppp != nullptr && !busy);
+    ui->lineEdit->setEnabled(!busy);
 }
 
 void MainWindow::setAnalysisLocked(bool locked)
 {
     isAnalyzing = locked;
     updateMenuState();
-    ui->lineEdit->setReadOnly(locked);
     myHexEdit.editor.setReadOnly(locked);
     if (locked) {
         savedEditTriggers = ui->tableWidget->editTriggers();
