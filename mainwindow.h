@@ -36,6 +36,7 @@ private:
     void updateStatusBarMessage(const QString & message);
     void clearTableAndEditor();
     void setAnalysisLocked(bool locked);
+    void updateMenuState();
     void runNDPId();
 
     struct {

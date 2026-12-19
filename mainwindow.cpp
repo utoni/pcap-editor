@@ -78,9 +78,13 @@ MainWindow::MainWindow(QWidget *parent)
         mainwindow->tableContextMenu.randomize.setEnabled(enable);
     };
     const auto& enableMenuButtons = [](MainWindow *mainwindow, bool enable) {
-        mainwindow->ui->actionSave->setEnabled(enable);
-        mainwindow->ui->actionSave_Selection->setEnabled(enable);
-        mainwindow->ui->actionNDPId->setEnabled(enable);
+        if (enable) {
+            mainwindow->updateMenuState();
+        } else {
+            mainwindow->ui->actionSave->setEnabled(false);
+            mainwindow->ui->actionSave_Selection->setEnabled(false);
+            mainwindow->ui->actionNDPId->setEnabled(false);
+        }
     };
     const auto& enableHexEditButtons = [](MainWindow *mainwindow, bool enable) {
         mainwindow->myHexEdit.prependBytes.setEnabled(enable);
@@ -340,6 +344,7 @@ MainWindow::MainWindow(QWidget *parent)
 
         pcpp::Packet packet;
         isProcessing = true;
+        updateMenuState();
         const QDateTime startTime = QDateTime::currentDateTime();
         QElapsedTimer statusTimer;
         statusTimer.start();
@@ -360,6 +365,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
         ui->tableWidget->clearSelection();
         isProcessing = false;
+        updateMenuState();
 
         pcpp::PcapFileReaderDevice::PcapStats stats;
         if (ppp->getPcapStatistics(stats))
@@ -381,7 +387,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(ui->tableWidget, &QTableWidget::itemSelectionChanged, this, [this, enableHexEditButtons]() {
         enableHexEditButtons(this, ui->tableWidget->selectedItems().size() > 0);
-        ui->actionSave_Selection->setEnabled(ui->tableWidget->selectedItems().size() > 0);
+        updateMenuState();
         if (ui->tableWidget->selectedItems().size() == 0 && myHexEdit.editor.data().size() > 0)
             myHexEdit.editor.setData(QByteArray());
     });
@@ -469,10 +475,19 @@ void MainWindow::clearTableAndEditor()
     setEditorData(nullptr);
 }
 
+void MainWindow::updateMenuState()
+{
+    const bool busy = isProcessing || isAnalyzing;
+    ui->actionOpen->setEnabled(!busy);
+    ui->actionSave->setEnabled(ppp != nullptr && !isProcessing);
+    ui->actionSave_Selection->setEnabled(ppp != nullptr && !isProcessing && !ui->tableWidget->selectedItems().isEmpty());
+    ui->actionNDPId->setEnabled(ppp != nullptr && !busy);
+}
+
 void MainWindow::setAnalysisLocked(bool locked)
 {
     isAnalyzing = locked;
-    ui->actionOpen->setEnabled(!locked);
+    updateMenuState();
     ui->lineEdit->setReadOnly(locked);
     myHexEdit.editor.setReadOnly(locked);
     if (locked) {
