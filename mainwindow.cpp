@@ -1,13 +1,48 @@
 #include <qfiledialog.h>
-#include <QDir>
+#include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMouseEvent>
-#include <QTemporaryFile>
+#include <algorithm>
 #include <vector>
 
 #include "jsonviewer.h"
 #include "mainwindow.h"
 #include "ndpidrunner.h"
 #include "ui_mainwindow.h"
+
+namespace {
+
+QString loadingProgressMessage(const PcapPlusPlus *ppp)
+{
+    constexpr double MiB = 1024.0 * 1024.0;
+    const double loaded = ppp->getBytesLoaded() / MiB;
+    const double total = ppp->getFileSize() / MiB;
+    const double percent = ppp->getFileSize() > 0 ? 100.0 * ppp->getBytesLoaded() / ppp->getFileSize() : 0.0;
+    return MainWindow::tr("Loading PCAP: %1 packets, %2 of %3 MiB (%4%), %5 MiB remaining")
+        .arg(static_cast<qulonglong>(ppp->getRawPackets().size()))
+        .arg(loaded, 0, 'f', 1)
+        .arg(total, 0, 'f', 1)
+        .arg(percent, 0, 'f', 0)
+        .arg(std::max(0.0, total - loaded), 0, 'f', 1);
+}
+
+QString ndpidSummary(const QByteArray &out)
+{
+    const qsizetype events = out.count('\n');
+    const qsizetype flows = out.count(QByteArrayLiteral("\"flow_event_name\":\"new\""));
+    // The first message is the daemon init event, which carries the version information.
+    QJsonParseError err;
+    const QJsonObject init = QJsonDocument::fromJson(out.left(out.indexOf('\n')), &err).object();
+    return MainWindow::tr("nDPId: %1 events, %2 new flows (nDPId %3, nDPI %4, API %5)")
+        .arg(static_cast<qlonglong>(events))
+        .arg(static_cast<qlonglong>(flows))
+        .arg(init.value("version").toString())
+        .arg(init.value("ndpi_version").toString())
+        .arg(init.value("ndpi_api_version").toInt());
+}
+
+} // namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -71,7 +106,7 @@ MainWindow::MainWindow(QWidget *parent)
     myHexEdit.contextMenu.addAction(&myHexEdit.deleteSelection);
 
     connect(&tableContextMenu.randomize, &QAction::triggered, this, [this](bool checked __attribute__((unused))){
-        if (!ppp)
+        if (!ppp || isAnalyzing)
             return;
 
         ui->tableWidget->randomizeLayerItem(ppp);
@@ -79,7 +114,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(ui->tableWidget, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
-        if (!item || !ppp)
+        if (!item || !ppp || isAnalyzing)
             return;
 
         ui->tableWidget->setLayerItem(item, ppp, isProcessing);
@@ -89,6 +124,9 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(ui->tableWidget, &QTableWidget::customContextMenuRequested, this, [this, enableTableButtons](const QPoint& pos){
+        if (isAnalyzing)
+            return;
+
         const auto & globalPos = ui->tableWidget->viewport()->mapToGlobal(pos);
         const auto & col = ui->tableWidget->currentColumn() + 1;
         const auto & table = ui->tableWidget;
@@ -105,7 +143,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(myHexEdit.bytewindow, &QDialog::finished, this, [this](int result) {
-        if (result == 0)
+        if (result == 0 || isAnalyzing)
             return;
 
         const auto option = myHexEdit.bytewindow->getOption();
@@ -139,6 +177,9 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(&myHexEdit.editor, &QAbstractScrollArea::customContextMenuRequested, this, [this](const QPoint& pos){
+        if (isAnalyzing)
+            return;
+
         myHexEdit.deleteSelection.setEnabled(myHexEdit.editor.selectedData().size() != 0);
 
         auto globalPos = myHexEdit.editor.mapToGlobal(pos);
@@ -173,7 +214,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(ui->actionOpen, &QAction::triggered, this, [this, enableTableButtons, enableMenuButtons, enableHexEditButtons](bool){
-        if (isProcessing) {
+        if (isProcessing || isAnalyzing) {
             updateStatusBarMessage(tr("Loading in progress, please wait."));
             return;
         }
@@ -209,7 +250,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (!ppp)
             return;
 
-        if (isProcessing) {
+        if (isProcessing || isAnalyzing) {
             updateStatusBarMessage(tr("Loading in progress, please wait."));
             return;
         }
@@ -300,11 +341,18 @@ MainWindow::MainWindow(QWidget *parent)
         pcpp::Packet packet;
         isProcessing = true;
         const QDateTime startTime = QDateTime::currentDateTime();
+        QElapsedTimer statusTimer;
+        statusTimer.start();
         while (ppp->processPacket(packet)) {
             if (isAboutToClose)
                 break;
 
             emit onPacketAvailable();
+
+            if (statusTimer.elapsed() >= 200) {
+                updateStatusBarMessage(loadingProgressMessage(ppp));
+                statusTimer.restart();
+            }
 
             const QDateTime currentTime = QDateTime::currentDateTime();
             if (startTime.msecsTo(currentTime) % 100 == 0)
@@ -339,7 +387,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(&myHexEdit.editor, &QHexEdit::dataChanged, this, [this] {
-        if (isEditorUpdating)
+        if (isEditorUpdating || isAnalyzing)
             return;
 
         auto *rawPacket = currentSelectedPacket();
@@ -370,6 +418,9 @@ MainWindow::MainWindow(QWidget *parent)
 MainWindow::~MainWindow()
 {
     qApp->removeEventFilter(this);
+    // The analysis reads the packets, so it must end before they are destroyed.
+    delete ndpidRunner;
+    ndpidRunner = nullptr;
     ui->tableWidget->blockSignals(true);
     myHexEdit.editor.blockSignals(true);
 
@@ -418,16 +469,31 @@ void MainWindow::clearTableAndEditor()
     setEditorData(nullptr);
 }
 
+void MainWindow::setAnalysisLocked(bool locked)
+{
+    isAnalyzing = locked;
+    ui->actionOpen->setEnabled(!locked);
+    ui->lineEdit->setReadOnly(locked);
+    myHexEdit.editor.setReadOnly(locked);
+    if (locked) {
+        savedEditTriggers = ui->tableWidget->editTriggers();
+        ui->tableWidget->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    } else {
+        ui->tableWidget->setEditTriggers(savedEditTriggers);
+    }
+}
+
 void MainWindow::runNDPId()
 {
-    if (!ppp || isProcessing)
+    if (!ppp || isProcessing || isAnalyzing)
         return;
 
-    // Analyze a snapshot of the current (possibly edited) packets; the analysis runs in the background.
-    std::vector<pcpp::RawPacket> packets(ppp->rawPacketsBegin(), ppp->rawPacketsEnd());
-
+    // The packets stay unchanged until the analysis has finished (see setAnalysisLocked).
     auto *runner = new NDPIdRunner(this);
+    ndpidRunner = runner;
     connect(runner, &NDPIdRunner::finished, this, [this, runner](const QByteArray &out, const QString &err) {
+        ndpidRunner = nullptr;
+        setAnalysisLocked(false);
         ui->actionNDPId->setEnabled(ppp != nullptr);
         runner->deleteLater();
 
@@ -436,7 +502,7 @@ void MainWindow::runNDPId()
             return;
         }
 
-        updateStatusBarMessage(tr("nDPId finished."));
+        updateStatusBarMessage(ndpidSummary(out));
         auto *viewer = new JsonViewer(this);
         viewer->setAttribute(Qt::WA_DeleteOnClose);
         viewer->setJsonLines(out);
@@ -449,11 +515,14 @@ void MainWindow::runNDPId()
         viewer->show();
     });
 
+    setAnalysisLocked(true);
     ui->actionNDPId->setEnabled(false);
-    updateStatusBarMessage(tr("Running nDPId .."));
-    if (!runner->start(std::move(packets), ppp->getLinkLayer())) {
+    updateStatusBarMessage(tr("nDPId: analysing %1 packets ..").arg(static_cast<qulonglong>(ppp->getRawPackets().size())));
+    if (!runner->start(ppp->getRawPackets(), ppp->getLinkLayer())) {
         updateStatusBarMessage(runner->errorString());
+        setAnalysisLocked(false);
         ui->actionNDPId->setEnabled(true);
+        ndpidRunner = nullptr;
         delete runner;
     }
 }

@@ -28,7 +28,7 @@ NDPIdRunner::~NDPIdRunner()
         analyzer.join();
 }
 
-bool NDPIdRunner::start(std::vector<pcpp::RawPacket> packets, pcpp::LinkLayerType linkType)
+bool NDPIdRunner::start(const std::vector<pcpp::RawPacket> &packetsRef, pcpp::LinkLayerType linkType)
 {
     int fds[2];
     if (pipe(fds) != 0) {
@@ -36,10 +36,9 @@ bool NDPIdRunner::start(std::vector<pcpp::RawPacket> packets, pcpp::LinkLayerTyp
         return false;
     }
 
+    packets = &packetsRef;
     try {
-        analyzer = std::thread([this, pkts = std::move(packets), linkType, wfd = fds[1]]() mutable {
-            analyze(std::move(pkts), linkType, wfd);
-        });
+        analyzer = std::thread([this, linkType, wfd = fds[1]]() { analyze(*packets, linkType, wfd); });
         collector = std::thread([this, rfd = fds[0]]() { collect(rfd); });
     } catch (const std::exception &e) {
         error = tr("Could not start nDPId thread: %1").arg(e.what());
@@ -50,7 +49,7 @@ bool NDPIdRunner::start(std::vector<pcpp::RawPacket> packets, pcpp::LinkLayerTyp
     return true;
 }
 
-void NDPIdRunner::analyze(std::vector<pcpp::RawPacket> packets, pcpp::LinkLayerType linkType, int writeFd)
+void NDPIdRunner::analyze(const std::vector<pcpp::RawPacket> &packetsRef, pcpp::LinkLayerType linkType, int writeFd)
 {
     QTemporaryFile tmp(QDir::temp().filePath("pcap-editor-XXXXXX.pcap"));
     if (!tmp.open()) {
@@ -68,7 +67,7 @@ void NDPIdRunner::analyze(std::vector<pcpp::RawPacket> packets, pcpp::LinkLayerT
             close(writeFd);
             return;
         }
-        for (auto &packet : packets)
+        for (const auto &packet : packetsRef)
             pcapWriter.writePacket(packet);
         pcapWriter.flush();
         pcapWriter.close();

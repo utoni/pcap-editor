@@ -2,12 +2,15 @@
 #define MAINWINDOW_H
 
 #include <atomic>
+#include <QAbstractItemView>
 #include <QMainWindow>
 #include <QMenu>
 
 #include "bytewindow.h"
 #include "pcapplusplus.h"
 #include "qhexedit2/src/qhexedit.h"
+
+class NDPIdRunner;
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
@@ -32,6 +35,7 @@ private:
     bool eventFilter(QObject *obj, QEvent *event);
     void updateStatusBarMessage(const QString & message);
     void clearTableAndEditor();
+    void setAnalysisLocked(bool locked);
     void runNDPId();
 
     struct {
@@ -64,6 +68,9 @@ private:
     std::atomic<bool> isAboutToClose = false;
     std::atomic<bool> isProcessing = false;
     bool isEditorUpdating = false;
+    bool isAnalyzing = false;
+    NDPIdRunner *ndpidRunner = nullptr;
+    QAbstractItemView::EditTriggers savedEditTriggers;
 
 signals:
     void processPcap();
