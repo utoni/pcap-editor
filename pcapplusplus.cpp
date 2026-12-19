@@ -64,12 +64,12 @@ long long PcapProgressReader::streamPosition() const
 
 qint64 PcapPlusPlus::getBytesLoaded() const
 {
-    if (progressReader) {
-        const long long position = progressReader->streamPosition();
-        if (position >= 0)
-            return position;
-    }
-    return bytesLoaded;
+    return streamPosition >= 0 ? streamPosition : bytesLoaded;
+}
+
+qint64 PcapPlusPlus::readStreamPosition() const
+{
+    return progressReader ? progressReader->streamPosition() : -1;
 }
 
 bool PcapPlusPlus::openPcap()
@@ -89,6 +89,7 @@ void PcapPlusPlus::clearPackets()
     parsedPackets.clear();
     firstPacketTs = 0;
     bytesLoaded = PCAP_FILE_HEADER_SIZE;
+    streamPosition = -1;
 }
 
 void PcapPlusPlus::closePcap()
@@ -112,28 +113,36 @@ bool PcapPlusPlus::processPacket(pcpp::Packet & packet)
 {
     pcpp::RawPacket rawPacket;
 
+    if (!readRawPacket(rawPacket))
+        return false;
+
+    appendRawPacket(std::move(rawPacket), packet);
+    return true;
+}
+
+bool PcapPlusPlus::readRawPacket(pcpp::RawPacket & rawPacket)
+{
     if (!reader)
         return false;
 
-    if (reader->getNextPacket(rawPacket)) {
-        if (rawPackets.size() == 0) {
-            const auto & pktTs = rawPacket.getPacketTimeStamp();
-            firstPacketTs = pktTs.tv_sec;
-            firstPacketTs += pktTs.tv_nsec / 10e9f;
-        }
-        // Every record has a 16 byte header followed by the captured data.
-        bytesLoaded += PCAP_RECORD_HEADER_SIZE + rawPacket.getRawDataLen();
-        rawPackets.emplace_back(std::move(rawPacket));
+    return reader->getNextPacket(rawPacket);
+}
 
-        pcpp::Packet parsedPacket(&rawPackets.back(), false);
-        packet = parsedPacket;
-
-        parsedPackets.emplace_back(std::move(parsedPacket));
-
-        return true;
+void PcapPlusPlus::appendRawPacket(pcpp::RawPacket && rawPacket, pcpp::Packet & packet)
+{
+    if (rawPackets.size() == 0) {
+        const auto & pktTs = rawPacket.getPacketTimeStamp();
+        firstPacketTs = pktTs.tv_sec;
+        firstPacketTs += pktTs.tv_nsec / 10e9f;
     }
+    // Every record has a 16 byte header followed by the captured data.
+    bytesLoaded += PCAP_RECORD_HEADER_SIZE + rawPacket.getRawDataLen();
+    rawPackets.emplace_back(std::move(rawPacket));
 
-    return false;
+    pcpp::Packet parsedPacket(&rawPackets.back(), false);
+    packet = parsedPacket;
+
+    parsedPackets.emplace_back(std::move(parsedPacket));
 }
 
 pcpp::RawPacket& PcapPlusPlus::getRawPacket(size_t index)
@@ -156,22 +165,22 @@ pcpp::LinkLayerType PcapPlusPlus::getLinkLayer()
         return pcpp::LinkLayerType::LINKTYPE_NULL;
 }
 
-std::vector<pcpp::RawPacket>::iterator PcapPlusPlus::rawPacketsBegin()
+RawPacketList::iterator PcapPlusPlus::rawPacketsBegin()
 {
     return rawPackets.begin();
 }
 
-std::vector<pcpp::RawPacket>::iterator PcapPlusPlus::rawPacketsEnd()
+RawPacketList::iterator PcapPlusPlus::rawPacketsEnd()
 {
     return rawPackets.end();
 }
 
-std::vector<pcpp::Packet>::iterator PcapPlusPlus::parsedPacketsBegin()
+std::deque<pcpp::Packet>::iterator PcapPlusPlus::parsedPacketsBegin()
 {
     return parsedPackets.begin();
 }
 
-std::vector<pcpp::Packet>::iterator PcapPlusPlus::parsedPacketsEnd()
+std::deque<pcpp::Packet>::iterator PcapPlusPlus::parsedPacketsEnd()
 {
     return parsedPackets.end();
 }

@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QMouseEvent>
 #include <algorithm>
+#include <chrono>
 #include <vector>
 
 #include "jsonviewer.h"
@@ -345,40 +346,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     connect(this, &MainWindow::processPcap, this, [this](){
-        if (!ppp || isProcessing)
-            return;
-
-        pcpp::Packet packet;
-        isProcessing = true;
-        updateMenuState();
-        const QDateTime startTime = QDateTime::currentDateTime();
-        QElapsedTimer statusTimer;
-        statusTimer.start();
-        while (ppp->processPacket(packet)) {
-            if (isAboutToClose)
-                break;
-
-            emit onPacketAvailable();
-
-            if (statusTimer.elapsed() >= 200) {
-                updateStatusBarMessage(loadingProgressMessage(ppp));
-                statusTimer.restart();
-            }
-
-            const QDateTime currentTime = QDateTime::currentDateTime();
-            if (startTime.msecsTo(currentTime) % 100 == 0)
-                qApp->processEvents();
-        }
-        ui->tableWidget->clearSelection();
-        isProcessing = false;
-        updateMenuState();
-
-        pcpp::PcapFileReaderDevice::PcapStats stats;
-        if (ppp->getPcapStatistics(stats))
-            updateStatusBarMessage("PCAP loaded. Packets: " + QString::fromStdString(std::to_string(stats.packetsRecv))
-                                   + ", Dropped: " + QString::fromStdString(std::to_string(stats.packetsDrop)));
-        else
-            updateStatusBarMessage("No PCAP statistics available.");
+        startLoading();
     });
 
     connect(this, &MainWindow::onPacketAvailable, this, [this]() {
@@ -430,7 +398,10 @@ MainWindow::MainWindow(QWidget *parent)
 MainWindow::~MainWindow()
 {
     qApp->removeEventFilter(this);
-    // The analysis reads the packets, so it must end before they are destroyed.
+    // The loader reads the file and the analysis reads the packets; both must end before they are destroyed.
+    loadStop = true;
+    if (loadThread.joinable())
+        loadThread.join();
     delete ndpidRunner;
     ndpidRunner = nullptr;
     ui->tableWidget->blockSignals(true);
@@ -490,6 +461,89 @@ void MainWindow::updateMenuState()
     ui->actionNDPId->setEnabled(ppp != nullptr && !busy);
     ui->lineEdit->setEnabled(!busy);
     myHexEdit.editor.setReadOnly(busy);
+}
+
+void MainWindow::startLoading()
+{
+    if (!ppp || isProcessing)
+        return;
+
+    isProcessing = true;
+    loadStop = false;
+    pendingBatches = 0;
+    updateMenuState();
+    loadStatusTimer.start();
+
+    // Only this worker touches the file reader while loading. It sends packets to the GUI thread in batches,
+    // so a filter that skips most of the file cannot block the event loop.
+    PcapPlusPlus *loadedPpp = ppp;
+    loadThread = std::thread([this, loadedPpp]() {
+        constexpr size_t BATCH_SIZE = 256;
+        constexpr int BATCH_INTERVAL_MS = 50;
+        auto batch = std::make_shared<RawPacketList>();
+        QElapsedTimer batchTimer;
+        batchTimer.start();
+
+        const auto send = [this, &batch, &batchTimer, loadedPpp]() {
+            // Limit queued batches: the GUI thread drains the whole event queue in one go, so an unbounded
+            // backlog would block timers and input for as long as it takes to process it.
+            while (pendingBatches >= 4 && !loadStop)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            const qint64 position = loadedPpp->readStreamPosition();
+            ++pendingBatches;
+            QMetaObject::invokeMethod(this, [this, batch, position]() { consumeBatch(batch, position); }, Qt::QueuedConnection);
+            batch = std::make_shared<RawPacketList>();
+            batchTimer.restart();
+        };
+
+        while (!loadStop) {
+            pcpp::RawPacket rawPacket;
+            if (!loadedPpp->readRawPacket(rawPacket))
+                break;
+            batch->push_back(std::move(rawPacket));
+            if (batch->size() >= BATCH_SIZE || batchTimer.elapsed() >= BATCH_INTERVAL_MS)
+                send();
+        }
+        // Flush the rest, and also an empty batch so the progress reaches the GUI even without matching packets.
+        send();
+        QMetaObject::invokeMethod(this, [this]() { finishLoading(); }, Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::consumeBatch(std::shared_ptr<RawPacketList> batch, qint64 streamPosition)
+{
+    --pendingBatches;
+    if (!ppp)
+        return;
+
+    ppp->setStreamPosition(streamPosition);
+    for (auto &rawPacket : *batch) {
+        pcpp::Packet packet;
+        ppp->appendRawPacket(std::move(rawPacket), packet);
+        emit onPacketAvailable();
+    }
+
+    if (loadStatusTimer.elapsed() >= 200) {
+        updateStatusBarMessage(loadingProgressMessage(ppp));
+        loadStatusTimer.restart();
+    }
+}
+
+void MainWindow::finishLoading()
+{
+    if (loadThread.joinable())
+        loadThread.join();
+
+    ui->tableWidget->clearSelection();
+    isProcessing = false;
+    updateMenuState();
+
+    pcpp::PcapFileReaderDevice::PcapStats stats;
+    if (ppp && ppp->getPcapStatistics(stats))
+        updateStatusBarMessage("PCAP loaded. Packets: " + QString::fromStdString(std::to_string(stats.packetsRecv))
+                               + ", Dropped: " + QString::fromStdString(std::to_string(stats.packetsDrop)));
+    else
+        updateStatusBarMessage("No PCAP statistics available.");
 }
 
 void MainWindow::setAnalysisLocked(bool locked)
@@ -560,6 +614,7 @@ ssize_t MainWindow::currentSelectedRow()
 void MainWindow::closeEvent(QCloseEvent *closeEvent)
 {
     isAboutToClose = true;
+    loadStop = true;
     closeEvent->accept();
 }
 
