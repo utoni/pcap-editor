@@ -13,22 +13,22 @@ public:
     PacketsTableWidget(QWidget *parent = nullptr);
 
     bool isEthernetSrcColumn(const int& column) {
-        return column == 6;
-    };
-    bool isEthernetDstColumn(const int& column) {
         return column == 7;
     };
-    bool isIpSrcColumn(const int& column) {
+    bool isEthernetDstColumn(const int& column) {
         return column == 8;
     };
-    bool isIpDstColumn(const int& column) {
+    bool isIpSrcColumn(const int& column) {
         return column == 9;
     };
-    bool isPortSrcColumn(const int& column) {
+    bool isIpDstColumn(const int& column) {
         return column == 10;
     };
-    bool isPortDstColumn(const int& column) {
+    bool isPortSrcColumn(const int& column) {
         return column == 11;
+    };
+    bool isPortDstColumn(const int& column) {
+        return column == 12;
     };
 
 private:
