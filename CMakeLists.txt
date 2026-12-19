@@ -25,6 +25,10 @@ find_package(Threads REQUIRED)
 # nDPId (embedded with NO_MAIN) and the libnDPI it ships as a submodule.
 set(NDPID_DIR ${CMAKE_SOURCE_DIR}/nDPId)
 set(NDPI_PREFIX ${CMAKE_BINARY_DIR}/libnDPI)
+if(NOT EXISTS "${NDPID_DIR}/libnDPI/autogen.sh")
+    message(FATAL_ERROR "libnDPI is missing in ${NDPID_DIR}/libnDPI. It is a submodule of nDPId, "
+                        "run: git submodule update --init nDPId && git -C nDPId submodule update --init libnDPI")
+endif()
 ExternalProject_Add(libnDPI
     DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory ${NDPID_DIR}/libnDPI ${CMAKE_BINARY_DIR}/libnDPI-src
     SOURCE_DIR ${CMAKE_BINARY_DIR}/libnDPI-src
