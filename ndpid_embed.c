@@ -16,6 +16,25 @@
 
 static pthread_mutex_t ndpid_embed_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+/* set_config_defaults() and set_cmdarg_string() duplicate strings that upstream never frees, as nDPId exits anyway. */
+static void free_cmdarg_string(struct cmdarg * const ca)
+{
+    free(ca->string.value);
+    ca->string.value = NULL;
+    ca->is_set = 0;
+}
+
+static void free_config_strings(struct confopt * const co_array, size_t array_length)
+{
+    for (size_t i = 0; i < array_length; ++i)
+    {
+        if (co_array[i].opt->type == CMDTYPE_STRING)
+        {
+            free_cmdarg_string(co_array[i].opt);
+        }
+    }
+}
+
 int ndpid_embed_run(const char * const pcap_file, int const out_fd)
 {
     int retval = 1;
@@ -74,6 +93,9 @@ out_global:
     ndpi_global_deinit(global_context);
     global_context = NULL;
 out:
+    free_config_strings(&general_config_map[0], nDPIsrvd_ARRAY_LENGTH(general_config_map));
+    free_config_strings(&tuning_config_map[0], nDPIsrvd_ARRAY_LENGTH(tuning_config_map));
+    free_cmdarg_string(&nDPId_options.pcap_file_or_interface);
     close(out_fd);
     pthread_mutex_unlock(&ndpid_embed_mutex);
     return retval;
