@@ -1,31 +1,106 @@
 #include "jsonviewer.h"
 
+#include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QListView>
+#include <QSplitter>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+JsonEventModel::JsonEventModel(QObject *parent)
+    : QAbstractListModel(parent)
+{
+}
+
+void JsonEventModel::setJsonLines(const QByteArray &data)
+{
+    beginResetModel();
+    output = data;
+    ranges.clear();
+
+    int begin = 0;
+    while (begin < output.size()) {
+        int end = output.indexOf('\n', begin);
+        if (end < 0)
+            end = output.size();
+        if (end > begin)
+            ranges.append({begin, end - begin});
+        begin = end + 1;
+    }
+    endResetModel();
+}
+
+QByteArray JsonEventModel::jsonAt(int row) const
+{
+    if (row < 0 || row >= ranges.size())
+        return QByteArray();
+    return output.mid(ranges[row].begin, ranges[row].length);
+}
+
+int JsonEventModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : ranges.size();
+}
+
+QVariant JsonEventModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || role != Qt::DisplayRole)
+        return QVariant();
+
+    const int row = index.row();
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonAt(row), &err);
+    if (doc.isNull())
+        return tr("#%1 (invalid JSON)").arg(row + 1);
+
+    const QJsonObject obj = doc.object();
+    QString title = tr("#%1").arg(row + 1);
+    for (const char *key : {"flow_event_name", "packet_event_name", "daemon_event_name", "error_event_name"}) {
+        if (obj.contains(key)) {
+            title += " " + obj.value(key).toString();
+            break;
+        }
+    }
+    if (obj.contains("flow_id"))
+        title += tr(" (flow %1)").arg(obj.value("flow_id").toVariant().toString());
+
+    const QJsonValue packetId = obj.value("packet_id");
+    if (packetId.isDouble() && packetId.toInt() > 0)
+        title += tr(" [packet %1]").arg(packetId.toInt());
+    return title;
+}
+
 JsonViewer::JsonViewer(QWidget *parent)
     : QDialog(parent)
+    , model(new JsonEventModel(this))
+    , list(new QListView(this))
     , tree(new QTreeWidget(this))
 {
     setWindowTitle(tr("nDPId JSON output"));
-    resize(900, 600);
+    resize(1100, 600);
+
+    list->setModel(model);
+    list->setUniformItemSizes(true);
+
     tree->setColumnCount(2);
     tree->setHeaderLabels({tr("Key"), tr("Value")});
     tree->setAlternatingRowColors(true);
 
-    connect(tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *current) {
-        while (current && current->parent())
-            current = current->parent();
-        if (current && current->data(0, Qt::UserRole).isValid())
-            emit packetSelected(current->data(0, Qt::UserRole).toInt());
-    });
-    connect(tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) { populateChildren(item); });
+    auto *splitter = new QSplitter(this);
+    splitter->addWidget(list);
+    splitter->addWidget(tree);
+    splitter->setStretchFactor(1, 2);
 
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(tree);
+    layout->addWidget(splitter);
+
+    connect(list->selectionModel(), &QItemSelectionModel::currentChanged, this,
+            [this](const QModelIndex &current, const QModelIndex &) {
+                if (current.isValid())
+                    showEventDetails(current.row());
+            });
 }
 
 void JsonViewer::addValue(QTreeWidgetItem *parent, const QString &key, const QJsonValue &value)
@@ -51,64 +126,33 @@ void JsonViewer::addValue(QTreeWidgetItem *parent, const QString &key, const QJs
     }
 }
 
-void JsonViewer::populateChildren(QTreeWidgetItem *item)
-{
-    const QVariant json = item->data(0, Qt::UserRole + 1);
-    if (!json.isValid())
-        return;
-    // Build the subtree only once, when the event is expanded.
-    item->setData(0, Qt::UserRole + 1, QVariant());
-    delete item->takeChild(0);
-
-    const QJsonObject obj = QJsonDocument::fromJson(json.toByteArray()).object();
-    for (auto it = obj.begin(); it != obj.end(); ++it)
-        addValue(item, it.key(), it.value());
-}
-
 void JsonViewer::setJsonLines(const QByteArray &output)
 {
-    tree->setUpdatesEnabled(false);
+    tree->clear();
+    model->setJsonLines(output);
+    if (model->rowCount() > 0)
+        list->setCurrentIndex(model->index(0, 0));
+}
+
+void JsonViewer::showEventDetails(int row)
+{
     tree->clear();
 
-    int lineNo = 0;
-    for (const QByteArray &rawLine : output.split('\n')) {
-        // nDPId prefixes each JSON message with its length in digits.
-        const int begin = rawLine.indexOf('{');
-        if (begin < 0)
-            continue;
-        lineNo++;
-
-        QJsonParseError err;
-        const QByteArray json = rawLine.mid(begin);
-        const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
-        if (doc.isNull()) {
-            auto *item = new QTreeWidgetItem(tree, {tr("#%1 (invalid JSON)").arg(lineNo), err.errorString()});
-            item->setToolTip(0, QString::fromUtf8(rawLine));
-            continue;
-        }
-
-        const QJsonObject obj = doc.object();
-        QString title = tr("#%1").arg(lineNo);
-        for (const char *key : {"flow_event_name", "packet_event_name", "daemon_event_name", "error_event_name"}) {
-            if (obj.contains(key)) {
-                title += " " + obj.value(key).toString();
-                break;
-            }
-        }
-        if (obj.contains("flow_id"))
-            title += tr(" (flow %1)").arg(obj.value("flow_id").toVariant().toString());
-
-        const QJsonValue packetId = obj.value("packet_id");
-        if (packetId.isDouble() && packetId.toInt() > 0)
-            title += tr(" [packet %1]").arg(packetId.toInt());
-
-        auto *top = new QTreeWidgetItem(tree, {title});
-        if (packetId.isDouble() && packetId.toInt() > 0)
-            top->setData(0, Qt::UserRole, packetId.toInt() - 1);
-        top->setData(0, Qt::UserRole + 1, json);
-        new QTreeWidgetItem(top);
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(model->jsonAt(row), &err);
+    if (doc.isNull()) {
+        new QTreeWidgetItem(tree, {tr("Error"), err.errorString()});
+        return;
     }
 
-    tree->setUpdatesEnabled(true);
+    const QJsonObject obj = doc.object();
+    const QJsonValue packetId = obj.value("packet_id");
+    if (packetId.isDouble() && packetId.toInt() > 0)
+        emit packetSelected(packetId.toInt() - 1);
+
+    auto *root = new QTreeWidgetItem(tree, {tr("Event %1").arg(row + 1)});
+    for (auto it = obj.begin(); it != obj.end(); ++it)
+        addValue(root, it.key(), it.value());
+    root->setExpanded(true);
     tree->resizeColumnToContents(0);
 }
