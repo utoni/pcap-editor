@@ -2,6 +2,7 @@
 #define MAINWINDOW_H
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -38,7 +39,7 @@ private:
     void closeEvent(QCloseEvent *bar);
     bool eventFilter(QObject *obj, QEvent *event);
     void updateStatusBarMessage(const QString & message);
-    void clearTableAndEditor();
+    void clearTableAsync(std::function<void()> done);
     void setAnalysisLocked(bool locked);
     void updateMenuState();
     void startLoading();
@@ -77,6 +78,7 @@ private:
     std::atomic<bool> isProcessing = false;
     bool isEditorUpdating = false;
     bool isAnalyzing = false;
+    bool isReloading = false;
     std::thread loadThread;
     std::atomic<bool> loadStop = false;
     std::atomic<int> pendingBatches = 0;

@@ -3,6 +3,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMouseEvent>
+#include <QTimer>
 #include <algorithm>
 #include <chrono>
 #include <vector>
@@ -235,26 +236,29 @@ MainWindow::MainWindow(QWidget *parent)
             return;
 
         ui->lineEdit->clear();
-        clearTableAndEditor();
         enableTableButtons(this, false);
         enableMenuButtons(this, false);
         enableHexEditButtons(this, false);
         ui->actionSave_Selection->setEnabled(false);
 
-        delete ppp;
-        ppp = nullptr;
-        try {
-            ppp = new PcapPlusPlus(fileName.toStdString());
-        } catch (const std::exception &e) {
-            updateStatusBarMessage(tr("Could not open %1: %2").arg(fileName, QString::fromStdString(e.what())));
-            return;
-        }
+        clearTableAsync([this, fileName, enableTableButtons, enableMenuButtons, enableHexEditButtons]() {
+            PcapPlusPlus *old = ppp;
+            ppp = nullptr;
+            if (old)
+                PcapPlusPlus::destroyAsync(old);
+            try {
+                ppp = new PcapPlusPlus(fileName.toStdString());
+            } catch (const std::exception &e) {
+                updateStatusBarMessage(tr("Could not open %1: %2").arg(fileName, QString::fromStdString(e.what())));
+                return;
+            }
 
-        enableTableButtons(this, true);
-        enableMenuButtons(this, true);
-        enableHexEditButtons(this, false);
-        ui->actionSave_Selection->setEnabled(false);
-        emit processPcap();
+            enableTableButtons(this, true);
+            enableMenuButtons(this, true);
+            enableHexEditButtons(this, false);
+            ui->actionSave_Selection->setEnabled(false);
+            emit processPcap();
+        });
     });
 
     connect(ui->lineEdit, &QLineEdit::returnPressed, this, [this](){
@@ -273,15 +277,16 @@ MainWindow::MainWindow(QWidget *parent)
         }
 
         ui->lineEdit->setStyleSheet("QLineEdit { background: rgb(255, 255, 255); }");
-        clearTableAndEditor();
-        ppp->closePcap();
-        ppp->clearPackets();
-        if (!ppp->openPcap() || !ppp->setFilter(filter)) {
-            updateStatusBarMessage(tr("Reopen PCAP File to apply a BPF failed."));
-            return;
-        }
+        clearTableAsync([this, filter]() {
+            ppp->closePcap();
+            ppp->clearPackets();
+            if (!ppp->openPcap() || !ppp->setFilter(filter)) {
+                updateStatusBarMessage(tr("Reopen PCAP File to apply a BPF failed."));
+                return;
+            }
 
-        emit processPcap();
+            emit processPcap();
+        });
     });
 
     connect(ui->actionNDPId, &QAction::triggered, this, [this](bool){
@@ -444,17 +449,35 @@ void MainWindow::setEditorData(const pcpp::RawPacket *rawPacket)
     isEditorUpdating = false;
 }
 
-void MainWindow::clearTableAndEditor()
+void MainWindow::clearTableAsync(std::function<void()> done)
 {
+    isReloading = true;
+    updateMenuState();
     ui->tableWidget->clearSelection();
-    ui->tableWidget->clearContents();
-    ui->tableWidget->setRowCount(0);
     setEditorData(nullptr);
+    ui->tableWidget->setUpdatesEnabled(false);
+
+    // Removing hundreds of thousands of rows at once blocks the GUI, so the rows are removed in slices.
+    auto *timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, [this, timer, done]() {
+        constexpr int ROWS_PER_SLICE = 2000;
+        ui->tableWidget->setRowCount(std::max(0, ui->tableWidget->rowCount() - ROWS_PER_SLICE));
+        if (ui->tableWidget->rowCount() > 0)
+            return;
+
+        timer->stop();
+        timer->deleteLater();
+        ui->tableWidget->setUpdatesEnabled(true);
+        isReloading = false;
+        updateMenuState();
+        done();
+    });
+    timer->start(0);
 }
 
 void MainWindow::updateMenuState()
 {
-    const bool busy = isProcessing || isAnalyzing;
+    const bool busy = isProcessing || isAnalyzing || isReloading;
     ui->actionOpen->setEnabled(!busy);
     ui->actionSave->setEnabled(ppp != nullptr && !isProcessing);
     ui->actionSave_Selection->setEnabled(ppp != nullptr && !isProcessing && !ui->tableWidget->selectedItems().isEmpty());

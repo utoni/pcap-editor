@@ -27,6 +27,8 @@ public:
     bool openPcap();
     void closePcap();
     void clearPackets();
+    // Destroys the instance on a background thread; freeing a large capture is slow.
+    static void destroyAsync(PcapPlusPlus *ppp);
     bool setFilter(QString filter);
     bool processPacket(pcpp::Packet & packet);
     // Split for background loading: readRawPacket() only touches the reader and may run on a worker thread,
