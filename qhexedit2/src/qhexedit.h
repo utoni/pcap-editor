@@ -367,6 +367,7 @@ protected:
     void keyPressEvent(QKeyEvent *event);
     void mouseMoveEvent(QMouseEvent * event);
     void mousePressEvent(QMouseEvent * event);
+    void mouseReleaseEvent(QMouseEvent * event);
     void paintEvent(QPaintEvent *event);
     void resizeEvent(QResizeEvent *);
     virtual bool focusNextPrevChild(bool next);
@@ -425,6 +426,8 @@ private:
 
     // other variables
     bool _editAreaIsAscii;                      // flag about the ascii mode edited
+    int _asciiShiftPx;                          // extra gap before the ascii area, set by dragging the divider
+    bool _draggingAsciiDivider;                 // true while the divider between hex and ascii is dragged
     int _addrDigits;                            // real no of addressdigits, may be > addressWidth
     bool _blink;                                // help get cursor blinking
     QBuffer _bData;                             // buffer, when setup with QByteArray

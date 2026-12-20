@@ -17,6 +17,7 @@
 * https://www.gnu.org/licenses/
 */
 #include <algorithm>
+#include <cstdlib>
 
 #include <QApplication>
 #include <QClipboard>
@@ -44,6 +45,8 @@ QHexEdit::QHexEdit(QWidget *parent) : QAbstractScrollArea(parent)
     , _hexCaps(false)
     , _dynamicBytesPerLine(false)
     , _editAreaIsAscii(false)
+    , _asciiShiftPx(0)
+    , _draggingAsciiDivider(false)
     , _chunks(new Chunks(this))
     , _cursorPosition(0)
     , _lastEventSize(0)
@@ -844,10 +847,24 @@ void QHexEdit::keyPressEvent(QKeyEvent *event)
     refresh();
 }
 
+// Content x position of the divider between the hex and the ascii area.
+static int asciiDividerBaseX(int pxPosHexX, int hexCharsInLine, int pxCharWidth, int pxAreaMargin)
+{
+    return pxPosHexX + hexCharsInLine * pxCharWidth + 2 * pxAreaMargin;
+}
+
 void QHexEdit::mouseMoveEvent(QMouseEvent * event)
 {
     _blink = false;
     viewport()->update();
+    if (_draggingAsciiDivider)
+    {
+        const int posX = event->pos().x() + horizontalScrollBar()->value();
+        const int base = asciiDividerBaseX(_pxPosHexX, _hexCharsInLine, _pxCharWidth, _pxAreaMargin);
+        _asciiShiftPx = std::clamp(posX - base, 0, 8 * _pxCharWidth);
+        adjust();
+        return;
+    }
     qint64 actPos = cursorPosition(event->pos());
     if (actPos >= 0)
     {
@@ -861,10 +878,26 @@ void QHexEdit::mouseMoveEvent(QMouseEvent * event)
     }
 }
 
+void QHexEdit::mouseReleaseEvent(QMouseEvent * event)
+{
+    Q_UNUSED(event);
+    _draggingAsciiDivider = false;
+}
+
 void QHexEdit::mousePressEvent(QMouseEvent * event)
 {
     _blink = false;
     viewport()->update();
+    if (_asciiArea && event->button() == Qt::LeftButton)
+    {
+        const int posX = event->pos().x() + horizontalScrollBar()->value();
+        const int base = asciiDividerBaseX(_pxPosHexX, _hexCharsInLine, _pxCharWidth, _pxAreaMargin);
+        if (std::abs(posX - (base + _asciiShiftPx)) <= _pxCharWidth)
+        {
+            _draggingAsciiDivider = true;
+            return;
+        }
+    }
     qint64 cPos = cursorPosition(event->pos());
     if (cPos >= 0)
     {
@@ -1038,7 +1071,7 @@ void QHexEdit::resizeEvent(QResizeEvent *)
             pxFixGaps = addressWidth() * _pxCharWidth + 2 * _pxAreaMargin;
         pxFixGaps += 2 * _pxAreaMargin;
         if (_asciiArea)
-            pxFixGaps += 2 * _pxAreaMargin;
+            pxFixGaps += 2 * _pxAreaMargin + _asciiShiftPx;
 
         // +1 because the last hex value do not have space. so it is effective one char more
         int charWidth = (viewport()->width() - pxFixGaps ) / _pxCharWidth + 1;
@@ -1147,7 +1180,7 @@ void QHexEdit::adjust()
     else
         _pxPosHexX = _pxAreaMargin;
     _pxPosAdrX = _pxAreaMargin;
-    _pxPosAsciiX = _pxPosHexX + _hexCharsInLine * _pxCharWidth + 2 * _pxAreaMargin;
+    _pxPosAsciiX = _pxPosHexX + _hexCharsInLine * _pxCharWidth + 2 * _pxAreaMargin + _asciiShiftPx;
 
     // set horizontalScrollBar()
     int pxWidth = _pxPosAsciiX;

@@ -1,6 +1,10 @@
 #include "jsonviewer.h"
 
+#include <QAction>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QItemSelectionModel>
+#include <QMenu>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -72,6 +76,23 @@ QVariant JsonEventModel::data(const QModelIndex &index, int role) const
     return title;
 }
 
+namespace {
+
+// Collects the key/value lines of an item; containers contribute their children.
+void appendItem(QStringList &lines, const QTreeWidgetItem *item, bool withKeys)
+{
+    if (item->childCount() == 0) {
+        lines << (withKeys ? QString("%1: %2").arg(item->text(0), item->text(1)) : item->text(1));
+        return;
+    }
+    if (withKeys)
+        lines << QString("%1:").arg(item->text(0));
+    for (int i = 0; i < item->childCount(); ++i)
+        appendItem(lines, item->child(i), withKeys);
+}
+
+} // namespace
+
 JsonViewer::JsonViewer(QWidget *parent)
     : QDialog(parent)
     , model(new JsonEventModel(this))
@@ -87,6 +108,25 @@ JsonViewer::JsonViewer(QWidget *parent)
     tree->setColumnCount(2);
     tree->setHeaderLabels({tr("Key"), tr("Value")});
     tree->setAlternatingRowColors(true);
+    tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(tree, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        const QList<QTreeWidgetItem *> selected = tree->selectedItems();
+        QMenu menu(this);
+        QAction *copyPairs = menu.addAction(tr("Copy key and value"));
+        QAction *copyValues = menu.addAction(tr("Copy value"));
+        copyPairs->setEnabled(!selected.isEmpty());
+        copyValues->setEnabled(!selected.isEmpty());
+
+        QAction *chosen = menu.exec(tree->viewport()->mapToGlobal(pos));
+        if (!chosen || selected.isEmpty())
+            return;
+
+        QStringList lines;
+        for (const QTreeWidgetItem *item : selected)
+            appendItem(lines, item, chosen == copyPairs);
+        QGuiApplication::clipboard()->setText(lines.join('\n'));
+    });
 
     auto *splitter = new QSplitter(this);
     splitter->addWidget(list);

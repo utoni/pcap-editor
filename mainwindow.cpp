@@ -64,6 +64,8 @@ MainWindow::MainWindow(QWidget *parent)
 
     ui->setupUi(this);
     ui->gridLayout->addWidget(&myHexEdit.editor);
+    // Fill the window width with as many bytes per line as fit.
+    myHexEdit.editor.setDynamicBytesPerLine(true);
     ui->tableWidget->setContextMenuPolicy(Qt::CustomContextMenu);
     ui->tableWidget->setMouseTracking(true);
     qApp->installEventFilter(this);
