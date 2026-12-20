@@ -1,6 +1,8 @@
 #include <pcap/pcap.h>
 
 #include <chrono>
+#include <deque>
+#include <thread>
 #include <EthLayer.h>
 #include <exception>
 #include <IPLayer.h>
@@ -18,6 +20,20 @@
 
 static constexpr qint64 PCAP_FILE_HEADER_SIZE = 24;
 static constexpr qint64 PCAP_RECORD_HEADER_SIZE = 16;
+
+namespace {
+
+struct PacketStorage {
+    RawPacketList raw;               // declared first, so it is destroyed last
+    std::deque<pcpp::Packet> parsed; // parsed packets point into raw
+};
+
+void freeInBackground(PacketStorage *storage)
+{
+    std::thread([storage]() { delete storage; }).detach();
+}
+
+} // namespace
 
 PcapPlusPlus::PcapPlusPlus(std::string fileName) : rawPackets(), parsedPackets()
 {
@@ -43,6 +59,15 @@ PcapPlusPlus::PcapPlusPlus(std::string fileName) : rawPackets(), parsedPackets()
 
     fileSize = QFileInfo(QString::fromStdString(fileName)).size();
     bytesLoaded = PCAP_FILE_HEADER_SIZE;
+}
+
+void PcapPlusPlus::destroyAsync(PcapPlusPlus *ppp)
+{
+    auto *storage = new PacketStorage{std::move(ppp->rawPackets), std::move(ppp->parsedPackets)};
+    std::thread([ppp, storage]() {
+        delete storage;
+        delete ppp;
+    }).detach();
 }
 
 PcapPlusPlus::~PcapPlusPlus()
@@ -85,6 +110,7 @@ bool PcapPlusPlus::openPcap()
 
 void PcapPlusPlus::clearPackets()
 {
+    freeInBackground(new PacketStorage{std::move(rawPackets), std::move(parsedPackets)});
     rawPackets.clear();
     parsedPackets.clear();
     firstPacketTs = 0;
