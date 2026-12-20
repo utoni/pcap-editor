@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "configurePresets": [
+    {
+      "name": "unix",
+      "hidden": true,
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build"
+    },
+    {
+      "name": "asan",
+      "displayName": "Address Sanitizer Build",
+      "inherits": "unix",
+      "binaryDir": "${sourceDir}/build-asan",
+      "cacheVariables": {
+        "ENABLE_SANITIZER": "ON"
+      }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Thread Sanitizer Build",
+      "inherits": "unix",
+      "binaryDir": "${sourceDir}/build-tsan",
+      "cacheVariables": {
+        "ENABLE_THREAD_SANITIZER": "ON"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Release Build",
+      "inherits": "unix",
+      "binaryDir": "${sourceDir}/build-release",
+      "cacheVariables": {
+        "ENABLE_SANITIZER": "OFF",
+        "ENABLE_THREAD_SANITIZER": "OFF",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ]
+}

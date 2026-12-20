@@ -56,6 +56,8 @@ QVariant JsonEventModel::data(const QModelIndex &index, int role) const
     const int row = index.row();
     QJsonParseError err;
     const QJsonDocument doc = QJsonDocument::fromJson(jsonAt(row), &err);
+    if (err.error != QJsonParseError::NoError)
+        return tr("#%1 (JSON Parser Error): %2").arg(row + 1).arg(err.errorString());
     if (doc.isNull())
         return tr("#%1 (invalid JSON)").arg(row + 1);
 

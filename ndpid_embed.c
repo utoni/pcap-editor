@@ -49,6 +49,9 @@ int ndpid_embed_run(const char * const pcap_file, int const out_fd)
         return 1;
     }
 
+    init_logging("pcap-editor-nDPId");
+    log_app_info();
+
     ndpi_set_memory_alloction_functions(
         ndpi_malloc_wrapper, ndpi_free_wrapper, ndpi_calloc_wrapper, ndpi_realloc_wrapper, NULL, NULL, NULL, NULL);
 
